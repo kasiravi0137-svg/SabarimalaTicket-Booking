@@ -107,7 +107,7 @@ class _SetupPageState extends State<SetupPage> {
   Future<void> _go() async {
     if (_user.text.trim().isEmpty || _pass.text.isEmpty || _months.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Username, password, month ivvandi')));
+          const SnackBar(content: Text('Enter username, password and month')));
       return;
     }
     await _store.write(key: 'user', value: _user.text.trim());
@@ -145,7 +145,7 @@ class _SetupPageState extends State<SetupPage> {
               ),
             ),
             const SizedBox(height: 20),
-            const Text('Ye month kavali?'),
+            const Text('Select months'),
             Wrap(
               spacing: 8,
               children: [
@@ -159,7 +159,7 @@ class _SetupPageState extends State<SetupPage> {
               ],
             ),
             const SizedBox(height: 24),
-            FilledButton(onPressed: _go, child: const Text('Start')),
+            FilledButton(onPressed: _go, child: const Text('Save and Start')),
           ],
         ),
       );
@@ -188,7 +188,7 @@ class _HomePageState extends State<HomePage> {
   bool _alarm = false;
   String _hitText = '';
   String _status =
-      '1) Login avvandi  2) Virtual-Q page open cheyyandi  3) Start nokkandi';
+      'Starting...';
   int _intervalSec = 45;
   int _cycles = 0;
   String _lastSummary = '';
@@ -330,11 +330,11 @@ class _HomePageState extends State<HomePage> {
     final user = await _store.read(key: 'user');
     final pass = await _store.read(key: 'pass');
     if (user == null || pass == null) {
-      _needUser('Login avvandi (key icon lo details save cheyyandi)');
+      _needUser('Please log in (save details using the key icon)');
       return;
     }
     if (_loginTries >= 2) {
-      _needUser('Auto login fail. Meere login avvandi.');
+      _needUser('Auto login failed. Please log in yourself.');
       return;
     }
     _loginTries++;
@@ -373,12 +373,12 @@ class _HomePageState extends State<HomePage> {
 })(${jsonEncode(user)}, ${jsonEncode(pass)});
 ''');
       if (res.toString().contains('captcha')) {
-        _needUser('Captcha undi. Adi type chesi Login nokkandi.');
+        _needUser('Type the captcha and tap Login.');
         await Future.delayed(const Duration(seconds: 60));
         return;
       }
       if (res.toString().contains('noform')) {
-        _needUser('Login form dorakaledu. Meere login avvandi.');
+        _needUser('Login form not found. Please log in yourself.');
         return;
       }
       _addLog('auto login try $_loginTries');
@@ -387,7 +387,7 @@ class _HomePageState extends State<HomePage> {
         final url = await _c.currentUrl() ?? '';
         if (!url.toLowerCase().contains('login')) {
           _addLog('login ok');
-          if (mounted) setState(() => _status = 'Login ayindi');
+          if (mounted) setState(() => _status = 'Logged in');
           await Future.delayed(const Duration(seconds: 1));
           await _goVirtualQ();
           return;
@@ -418,7 +418,7 @@ class _HomePageState extends State<HomePage> {
       _addLog('virtual-q: $res');
       if (res.toString().contains('clicked')) {
         _fast = true;
-        if (mounted) setState(() => _status = 'Virtual-Q open chestunnanu...');
+        if (mounted) setState(() => _status = 'Opening Virtual-Q...');
         await Future.delayed(const Duration(seconds: 3));
       }
     } catch (e) {
@@ -435,7 +435,7 @@ class _HomePageState extends State<HomePage> {
     await WakelockPlus.enable();
     setState(() {
       _monitoring = true;
-      _status = 'Monitoring start ayindi';
+      _status = 'Monitoring started';
     });
     _addLog('monitor start, every $_intervalSec s');
     _loop();
@@ -444,7 +444,7 @@ class _HomePageState extends State<HomePage> {
   void _stop() {
     setState(() {
       _monitoring = false;
-      _status = 'Monitoring aagindi';
+      _status = 'Monitoring stopped';
     });
     _addLog('monitor stop');
     WakelockPlus.disable();
@@ -468,7 +468,7 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _cycle() async {
     _cycles++;
-    setState(() => _status = 'Check #$_cycles jarugutundi...');
+    setState(() => _status = 'Check #$_cycles running...');
     _pageDone = Completer<void>();
 
     try {
@@ -509,7 +509,7 @@ class _HomePageState extends State<HomePage> {
       }
     } catch (e) {
       _addLog('cycle error: $e');
-      if (mounted) setState(() => _status = 'Check #$_cycles fail');
+      if (mounted) setState(() => _status = 'Check #$_cycles failed');
     }
   }
 
@@ -517,10 +517,10 @@ class _HomePageState extends State<HomePage> {
     final state = (r['state'] ?? '?').toString();
 
     if (state == 'login') {
-      _status = 'Login page vachindi...';
+      _status = 'Login page, signing in...';
       _addLog('login needed');
     } else if (state == 'no_calendar') {
-      _status = 'Calendar dorakaledu. Virtual-Q page lo undandi.';
+      _status = 'Calendar not found. Open the Virtual-Q page.';
       _addLog('no calendar: ${jsonEncode(r['diag'])}');
     } else if (state == 'error') {
       _addLog('js error: ${r['diag']}');
@@ -557,7 +557,7 @@ class _HomePageState extends State<HomePage> {
         return;
       }
 
-      _status = 'Check #$_cycles: availability ledu';
+      _status = 'Check #$_cycles: no availability';
     }
 
     if (mounted) setState(() {});
@@ -579,7 +579,7 @@ class _HomePageState extends State<HomePage> {
 
     setState(() {
       _alarm = false;
-      _status = 'Alarm aapesaru. Book chesukondi, malli Start nokkandi.';
+      _status = 'Alarm stopped. Book now, then tap Start again.';
     });
   }
 
@@ -968,6 +968,44 @@ const String _js = r'''
     );
   }
 
+  function calText(){
+    const p = document.querySelector('.mat-calendar-period-button');
+    return ((p ? p.textContent : '') + ' | ' + monthLabel()).toUpperCase();
+  }
+  // Month shown now, as year * 12 + month, or null if it cannot be read.
+  function shownIdx(fallbackIdx){
+    const t = calText();
+    const m = t.match(/JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC/);
+    if (!m) return null;
+    const names = 'JANFEBMARAPRMAYJUNJULAUGSEPOCTNOVDEC';
+    const mon = names.indexOf(m[0]) / 3;
+    const y = t.match(/20\d\d/);
+    if (y) return Number(y[0]) * 12 + mon;
+    const base = Math.floor(fallbackIdx / 12) * 12 + mon;
+    return base < fallbackIdx - 1 ? base + 12 : base;
+  }
+  async function goTo(target, nowIdx){
+    for (let i = 0; i < 24; i++){
+      await sleep(500);
+      const cur = shownIdx(nowIdx);
+      if (cur === null) return false;
+      if (cur === target) return true;
+      const b = cur < target ? nextBtn() : prevBtn();
+      if (!b || b.disabled) return false;
+      b.click();
+    }
+    return false;
+  }
+  function prevBtn(){
+    return document.querySelector(
+      '.mat-calendar-previous-button, button[aria-label*="previous month" i], button[aria-label*="prev" i]'
+    );
+  }
+  function closeCal(){
+    const bd = document.querySelector('.cdk-overlay-backdrop');
+    if (bd) bd.click();
+  }
+
   async function scan(want){
     try {
       if (loginShown()){
@@ -985,36 +1023,37 @@ const String _js = r'''
         return;
       }
 
+      // Work out which year each wanted month belongs to (the next one coming),
+      // then move forward or back to exactly those months and no others.
+      const NAMES = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+      const now = new Date();
+      const nowIdx = now.getFullYear() * 12 + now.getMonth();
+      const targets = want.map(k => {
+        const m = NAMES.indexOf(k);
+        return (now.getFullYear() + (m < now.getMonth() ? 1 : 0)) * 12 + m;
+      }).sort((x, y) => x - y);
+
       const months = [];
-      const left = new Set(want);
+      const found = [];
       let sample = '';
 
-      for (let i = 0; i < 6 && left.size; i++){
-        await sleep(600);
-        const label = monthLabel().toUpperCase();
-        const key = (label.match(/JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC/) || [])[0];
-        if (!key){
-          send({ state: 'error', diag: 'month name not found: ' + label });
-          return;
-        }
-        if (left.has(key)){
-          const m = scanMonth();
-          months.push(m.out);
-          if (!sample) sample = m.sample;
-          left.delete(key);
-        }
-        if (left.size){
-          const b = nextBtn();
-          if (!b || b.disabled) break;
-          b.click();
-          await sleep(500);
-        }
+      for (const t of targets){
+        if (!(await goTo(t, nowIdx))) continue;
+        const m = scanMonth();
+        m.out.label = NAMES[t % 12] + ' ' + Math.floor(t / 12);
+        months.push(m.out);
+        if (m.out.hitDays.length) found.push(t);
+        if (!sample) sample = m.sample;
       }
 
       if (!months.length){
-        send({ state: 'error', diag: 'selected month not in calendar' });
+        send({ state: 'error', diag: 'selected month not in calendar: ' + calText() });
         return;
       }
+
+      // On a hit, leave the calendar on that month. Otherwise close it.
+      if (found.length) await goTo(found[0], nowIdx);
+      else closeCal();
 
       send({
         state: 'ok',
