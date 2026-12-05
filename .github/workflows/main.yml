@@ -46,6 +46,24 @@ jobs:
           sed -i 's#android:label="[^"]*"#android:label="Ayyappa Alert"#; s#android:icon="[^"]*"#android:icon="@drawable/ic_app"#' $m
           grep -E 'android:(label|icon)' $m
 
+      - name: Background service permissions
+        run: |
+          python3 - <<'PY'
+          p = 'android/app/src/main/AndroidManifest.xml'
+          s = open(p).read()
+          names = ['FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_SPECIAL_USE', 'POST_NOTIFICATIONS',
+                   'WAKE_LOCK', 'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS']
+          perms = ''.join('<uses-permission android:name="android.permission.%s"/>\n    ' % n for n in names)
+          service = ('<service android:name="com.pravera.flutter_foreground_task.service.ForegroundService"\n'
+                     '            android:foregroundServiceType="specialUse" android:stopWithTask="true" android:exported="false">\n'
+                     '            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="availability_alarm"/>\n'
+                     '        </service>\n    ')
+          s = s.replace('<application', perms + '<application', 1)
+          s = s.replace('</application>', '    ' + service + '</application>', 1)
+          open(p, 'w').write(s)
+          PY
+          cat android/app/src/main/AndroidManifest.xml
+
       - name: Build APK
         id: build
         continue-on-error: true
