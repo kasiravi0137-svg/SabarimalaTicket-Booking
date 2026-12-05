@@ -55,12 +55,120 @@ class AlertApp extends StatelessWidget {
           colorSchemeSeed: const Color(0xFFCC8400),
           useMaterial3: true,
         ),
-        home: const HomePage(),
+        home: const SetupPage(),
+      );
+}
+
+const kMonths = {'DEC': 'December', 'JAN': 'January', 'FEB': 'February'};
+
+class SetupPage extends StatefulWidget {
+  const SetupPage({super.key});
+
+  @override
+  State<SetupPage> createState() => _SetupPageState();
+}
+
+class _SetupPageState extends State<SetupPage> {
+  final _store = const FlutterSecureStorage();
+  final _user = TextEditingController();
+  final _pass = TextEditingController();
+  final Set<String> _months = {'DEC', 'JAN'};
+  bool _hide = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final u = await _store.read(key: 'user');
+    final p = await _store.read(key: 'pass');
+    final m = await _store.read(key: 'months');
+    if (!mounted) return;
+    setState(() {
+      _user.text = u ?? '';
+      _pass.text = p ?? '';
+      if (m != null && m.isNotEmpty) {
+        _months
+          ..clear()
+          ..addAll(m.split(',').where(kMonths.containsKey));
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _user.dispose();
+    _pass.dispose();
+    super.dispose();
+  }
+
+  Future<void> _go() async {
+    if (_user.text.trim().isEmpty || _pass.text.isEmpty || _months.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Username, password, month ivvandi')));
+      return;
+    }
+    await _store.write(key: 'user', value: _user.text.trim());
+    await _store.write(key: 'pass', value: _pass.text);
+    await _store.write(key: 'months', value: _months.join(','));
+    if (!mounted) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => HomePage(months: _months.toList())),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Ayyappa Alert')),
+        body: ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            TextField(
+              controller: _user,
+              decoration: const InputDecoration(
+                  labelText: 'Username', border: OutlineInputBorder()),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _pass,
+              obscureText: _hide,
+              decoration: InputDecoration(
+                labelText: 'Password',
+                border: const OutlineInputBorder(),
+                suffixIcon: IconButton(
+                  icon: Icon(_hide ? Icons.visibility : Icons.visibility_off),
+                  onPressed: () => setState(() => _hide = !_hide),
+                ),
+              ),
+            ),
+            const SizedBox(height: 20),
+            const Text('Ye month kavali?'),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final e in kMonths.entries)
+                  FilterChip(
+                    label: Text(e.value),
+                    selected: _months.contains(e.key),
+                    onSelected: (on) => setState(
+                        () => on ? _months.add(e.key) : _months.remove(e.key)),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 24),
+            FilledButton(onPressed: _go, child: const Text('Start')),
+          ],
+        ),
       );
 }
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+  const HomePage({super.key, required this.months});
+
+  final List<String> months;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -91,6 +199,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
+    _pageDone = Completer<void>();
     _c = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..addJavaScriptChannel(
@@ -115,6 +224,17 @@ class _HomePageState extends State<HomePage> {
         ),
       )
       ..loadRequest(Uri.parse(kStartUrl));
+    _autoStart();
+  }
+
+  Future<void> _autoStart() async {
+    try {
+      await _pageDone!.future.timeout(const Duration(seconds: 30));
+    } catch (_) {
+      _addLog('first load slow');
+    }
+    await Future.delayed(const Duration(seconds: 2));
+    if (mounted) await _start();
   }
 
   Future<void> _sound({required bool loop}) async {
@@ -219,6 +339,12 @@ class _HomePageState extends State<HomePage> {
     }
     _loginTries++;
     try {
+      for (var i = 0; i < 10; i++) {
+        final has = await _c.runJavaScriptReturningResult(
+            "document.querySelector('input[type=password]') ? 1 : 0");
+        if (has.toString().contains('1')) break;
+        await Future.delayed(const Duration(seconds: 1));
+      }
       final res = await _c.runJavaScriptReturningResult('''
 (function(u, p){
   var pw = document.querySelector('input[type=password]');
@@ -261,6 +387,7 @@ class _HomePageState extends State<HomePage> {
         final url = await _c.currentUrl() ?? '';
         if (!url.toLowerCase().contains('login')) {
           _addLog('login ok');
+          if (mounted) setState(() => _status = 'Login ayindi');
           await Future.delayed(const Duration(seconds: 1));
           await _goVirtualQ();
           return;
@@ -281,9 +408,19 @@ class _HomePageState extends State<HomePage> {
         _fast = true;
         return;
       }
-      final res = await _c.runJavaScriptReturningResult(_goJs);
+      // The dashboard can take a few seconds to draw, so try several times.
+      Object res = '';
+      for (var i = 0; i < 8; i++) {
+        res = await _c.runJavaScriptReturningResult(_goJs);
+        if (res.toString().contains('clicked')) break;
+        await Future.delayed(const Duration(seconds: 1));
+      }
       _addLog('virtual-q: $res');
-      if (res.toString().contains('clicked')) _fast = true;
+      if (res.toString().contains('clicked')) {
+        _fast = true;
+        if (mounted) setState(() => _status = 'Virtual-Q open chestunnanu...');
+        await Future.delayed(const Duration(seconds: 3));
+      }
     } catch (e) {
       _addLog('virtual-q error: $e');
     }
@@ -353,7 +490,8 @@ class _HomePageState extends State<HomePage> {
 
     try {
       await _c.runJavaScript(_js);
-      await _c.runJavaScript('window.__sb.scan(3);');
+      await _c
+          .runJavaScript('window.__sb.scan(${jsonEncode(widget.months)});');
       final r = await _report!.future.timeout(const Duration(seconds: 40));
       _handle(r);
       if (r['state'] == 'login') {
@@ -599,16 +737,18 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
-// Clicks the smallest visible link or button that mentions Virtual-Q.
+// Clicks the innermost visible element whose text is Virtual-Q (the dashboard
+// card is a plain box, so any tag is allowed; the click bubbles up to it).
 const String _goJs = r'''
 (function(){
-  var list = Array.from(document.querySelectorAll('a,button,[role=button],[role=menuitem],[routerlink],mat-card,li'))
-    .filter(function(e){
-      var r = e.getBoundingClientRect();
-      var t = (e.textContent || '').trim();
-      return r.width > 8 && r.height > 8 && t.length < 60 && /virtual[\s-]*q/i.test(t);
-    })
-    .sort(function(a, b){ return a.textContent.length - b.textContent.length; });
+  var re = /virtual[\s-]*q/i;
+  var list = Array.from(document.querySelectorAll('body *')).filter(function(e){
+    var t = (e.textContent || '').trim();
+    if (t.length > 30 || !re.test(t)) return false;
+    if (Array.from(e.children).some(function(c){ return re.test(c.textContent || ''); })) return false;
+    var r = e.getBoundingClientRect();
+    return r.width > 8 && r.height > 8;
+  });
   if (!list.length) return 'not found: ' + location.hash;
   list[0].click();
   return 'clicked';
@@ -828,7 +968,7 @@ const String _js = r'''
     );
   }
 
-  async function scan(n){
+  async function scan(want){
     try {
       if (loginShown()){
         send({ state: 'login' });
@@ -846,26 +986,34 @@ const String _js = r'''
       }
 
       const months = [];
+      const left = new Set(want);
       let sample = '';
 
-      for (let i = 0; i < n; i++){
+      for (let i = 0; i < 6 && left.size; i++){
         await sleep(600);
-
-        const m = scanMonth();
-
-        months.push(m.out);
-
-        if (!sample) sample = m.sample;
-
-        if (i < n - 1){
+        const label = monthLabel().toUpperCase();
+        const key = (label.match(/JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC/) || [])[0];
+        if (!key){
+          send({ state: 'error', diag: 'month name not found: ' + label });
+          return;
+        }
+        if (left.has(key)){
+          const m = scanMonth();
+          months.push(m.out);
+          if (!sample) sample = m.sample;
+          left.delete(key);
+        }
+        if (left.size){
           const b = nextBtn();
-
           if (!b || b.disabled) break;
-
           b.click();
-
           await sleep(500);
         }
+      }
+
+      if (!months.length){
+        send({ state: 'error', diag: 'selected month not in calendar' });
+        return;
       }
 
       send({
