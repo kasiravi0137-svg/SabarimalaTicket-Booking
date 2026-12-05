@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -68,6 +69,9 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   late final WebViewController _c;
   final AudioPlayer _player = AudioPlayer();
+  final _store = const FlutterSecureStorage();
+  String? _qUrl;
+  int _loginTries = 0;
   final List<String> _log = [];
   bool _monitoring = false;
   bool _alarm = false;
@@ -146,8 +150,125 @@ class _HomePageState extends State<HomePage> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _editLogin() async {
+    final user = TextEditingController(text: await _store.read(key: 'user'));
+    final pass = TextEditingController();
+    if (!mounted) return;
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Auto login'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: user,
+              decoration: const InputDecoration(labelText: 'Username'),
+            ),
+            TextField(
+              controller: pass,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'Password'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'delete'),
+            child: const Text('Delete'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, 'save'),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (action == 'save' && user.text.isNotEmpty && pass.text.isNotEmpty) {
+      await _store.write(key: 'user', value: user.text.trim());
+      await _store.write(key: 'pass', value: pass.text);
+      _loginTries = 0;
+      _addLog('login saved');
+    } else if (action == 'delete') {
+      await _store.delete(key: 'user');
+      await _store.delete(key: 'pass');
+      _addLog('login deleted');
+    }
+  }
+
+  void _needUser(String msg) {
+    if (mounted) setState(() => _status = msg);
+    _addLog(msg);
+    _sound(loop: false);
+  }
+
+  // Fills the login form. Stops after 2 tries so the account is not locked.
+  Future<void> _autoLogin() async {
+    final user = await _store.read(key: 'user');
+    final pass = await _store.read(key: 'pass');
+    if (user == null || pass == null) {
+      _needUser('Login avvandi (key icon lo details save cheyyandi)');
+      return;
+    }
+    if (_loginTries >= 2) {
+      _needUser('Auto login fail. Meere login avvandi.');
+      return;
+    }
+    _loginTries++;
+    try {
+      final res = await _c.runJavaScriptReturningResult('''
+(function(u, p){
+  var pw = document.querySelector('input[type=password]');
+  if (!pw) return 'noform';
+  var all = Array.from(document.querySelectorAll('input'));
+  var us = all.slice(0, all.indexOf(pw)).reverse().find(function(i){
+    return ['text','email','tel','number',''].indexOf(i.getAttribute('type') || '') >= 0;
+  });
+  if (!us) return 'noform';
+  var set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  [[us, u], [pw, p]].forEach(function(x){
+    set.call(x[0], x[1]);
+    ['input','change','blur'].forEach(function(n){
+      x[0].dispatchEvent(new Event(n, {bubbles: true}));
+    });
+  });
+  if (document.querySelector('[id*=captcha i],[class*=captcha i],[placeholder*=captcha i],iframe[src*=captcha i]')) return 'captcha';
+  setTimeout(function(){
+    var root = pw.closest('form') || document;
+    var b = Array.from(root.querySelectorAll('button,input[type=submit]')).find(function(e){
+      return e.type === 'submit' || /log ?in|sign ?in/i.test(e.textContent || e.value || '');
+    });
+    if (b) b.click();
+  }, 800);
+  return 'sent';
+})(${jsonEncode(user)}, ${jsonEncode(pass)});
+''');
+      if (res.toString().contains('captcha')) {
+        _needUser('Captcha undi. Adi type chesi Login nokkandi.');
+        await Future.delayed(const Duration(seconds: 60));
+        return;
+      }
+      if (res.toString().contains('noform')) {
+        _needUser('Login form dorakaledu. Meere login avvandi.');
+        return;
+      }
+      _addLog('auto login try $_loginTries');
+      await Future.delayed(const Duration(seconds: 8));
+      final url = await _c.currentUrl() ?? '';
+      final target = _qUrl;
+      if (!url.toLowerCase().contains('login') && target != null) {
+        await _c.loadRequest(Uri.parse(target));
+      }
+    } catch (e) {
+      _addLog('auto login error: $e');
+    }
+  }
+
   Future<void> _start() async {
     if (_monitoring) return;
+    _loginTries = 0;
+    final url = await _c.currentUrl();
+    if (url != null && !url.toLowerCase().contains('login')) _qUrl = url;
     await WakelockPlus.enable();
     setState(() {
       _monitoring = true;
@@ -198,6 +319,11 @@ class _HomePageState extends State<HomePage> {
       await _c.runJavaScript('window.__sb.scan(3);');
       final r = await _report!.future.timeout(const Duration(seconds: 40));
       _handle(r);
+      if (r['state'] == 'login') {
+        await _autoLogin();
+      } else if (r['state'] == 'ok') {
+        _loginTries = 0;
+      }
     } catch (e) {
       _addLog('cycle error: $e');
       if (mounted) setState(() => _status = 'Check #$_cycles fail');
@@ -208,9 +334,8 @@ class _HomePageState extends State<HomePage> {
     final state = (r['state'] ?? '?').toString();
 
     if (state == 'login') {
-      _status = 'Login page vachindi. Malli login avvandi.';
+      _status = 'Login page vachindi...';
       _addLog('login needed');
-      _sound(loop: false);
     } else if (state == 'no_calendar') {
       _status = 'Calendar dorakaledu. Virtual-Q page lo undandi.';
       _addLog('no calendar: ${jsonEncode(r['diag'])}');
@@ -318,9 +443,20 @@ class _HomePageState extends State<HomePage> {
                   width: double.infinity,
                   color: const Color(0xFF2F1D44),
                   padding: const EdgeInsets.all(8),
-                  child: Text(
-                    _status,
-                    style: const TextStyle(color: Colors.white, fontSize: 13),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          _status,
+                          style: const TextStyle(
+                              color: Colors.white, fontSize: 13),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.key, color: Colors.white),
+                        onPressed: _editLogin,
+                      ),
+                    ],
                   ),
                 ),
                 Expanded(child: WebViewWidget(controller: _c)),
