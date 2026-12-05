@@ -275,7 +275,6 @@ class _HomePageState extends State<HomePage> {
   int _intervalSec = 30;
   int _run = 0;
   int _cycles = 0;
-  String _lastSummary = '';
   bool _sampleLogged = false;
   Completer<void>? _pageDone;
   Completer<Map<String, dynamic>>? _report;
@@ -312,6 +311,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _autoStart() async {
+    await _loadLog();
     try {
       await _pageDone!.future.timeout(const Duration(seconds: 30));
     } catch (_) {
@@ -344,18 +344,46 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     _monitoring = false;
+    _log.add(_line('screen closed'));
+    _saveLog();
     _player.dispose();
     FlutterForegroundTask.stopService();
     WakelockPlus.disable();
     super.dispose();
   }
 
-  void _addLog(String s) {
+  bool _logLoaded = false;
+  Future<void> _saving = Future<void>.value();
+
+  String _line(String s) {
     final n = DateTime.now();
     String two(int v) => v.toString().padLeft(2, '0');
-    _log.add('${two(n.hour)}:${two(n.minute)}:${two(n.second)} $s');
-    if (_log.length > 200) _log.removeAt(0);
+    return '${two(n.day)}/${two(n.month)} ${two(n.hour)}:${two(n.minute)}:${two(n.second)} $s';
+  }
+
+  void _addLog(String s) {
+    _log.add(_line(s));
+    if (_log.length > 1000) _log.removeAt(0);
+    _saveLog();
     if (mounted) setState(() {});
+  }
+
+  // Writes run one after another, only after the old log has been read.
+  void _saveLog() {
+    if (!_logLoaded) return;
+    final text = _log.join('\n');
+    _saving = _saving
+        .then((_) => _store.write(key: 'log', value: text))
+        .catchError((_) {});
+  }
+
+  Future<void> _loadLog() async {
+    try {
+      final old = await _store.read(key: 'log');
+      if (old != null && old.isNotEmpty) _log.insertAll(0, old.split('\n'));
+    } catch (_) {}
+    _logLoaded = true;
+    _addLog('screen opened');
   }
 
   Future<void> _editLogin() async {
@@ -463,6 +491,7 @@ class _HomePageState extends State<HomePage> {
         await Future.delayed(const Duration(seconds: 60));
         return;
       }
+      _addLog('login form result: $res');
       if (res.toString().contains('noform')) {
         _needUser('Login form not found. Please log in yourself.');
         return;
@@ -490,6 +519,7 @@ class _HomePageState extends State<HomePage> {
     try {
       final target = _qUrl;
       if (target != null && await _c.currentUrl() != target) {
+        _addLog('opening saved Virtual-Q page');
         await _c.loadRequest(Uri.parse(target));
         await Future.delayed(const Duration(seconds: 3));
         // If the site sent us elsewhere, fall through and click the card.
@@ -509,7 +539,13 @@ class _HomePageState extends State<HomePage> {
       if (res.toString().contains('clicked')) {
         _fast = true;
         if (mounted) setState(() => _status = 'Opening Virtual-Q...');
-        await Future.delayed(const Duration(seconds: 3));
+        // Continue as soon as the date box appears instead of a fixed wait.
+        for (var i = 0; i < 20; i++) {
+          final ready = await _c.runJavaScriptReturningResult(
+              "document.querySelector('mat-datepicker-toggle button, input.mat-datepicker-input, input[matinput]') ? 1 : 0");
+          if (ready.toString().contains('1')) break;
+          await Future.delayed(const Duration(milliseconds: 300));
+        }
       }
     } catch (e) {
       _addLog('virtual-q error: $e');
@@ -607,8 +643,9 @@ class _HomePageState extends State<HomePage> {
       if (_fast && _fastTries < 3) {
         _fastTries++;
         _skipReload = true;
-        wait = 2;
+        wait = 0;
       }
+      if (active() && wait > 0) _addLog('next check in $wait s');
       for (var i = 0; i < wait && active(); i++) {
         await Future.delayed(const Duration(seconds: 1));
       }
@@ -620,25 +657,30 @@ class _HomePageState extends State<HomePage> {
     setState(() => _status = 'Check #$_cycles running...');
     _pageDone = Completer<void>();
 
+    _addLog('check #$_cycles start');
+    final reloaded = !_skipReload;
     try {
       if (_skipReload) {
         _skipReload = false;
       } else {
         await _c.reload();
         await _pageDone!.future.timeout(const Duration(seconds: 30));
+        _addLog('page reloaded');
       }
     } catch (_) {
       _addLog('page load timeout');
       return;
     }
 
-    await Future.delayed(const Duration(seconds: 2));
+    // A fast follow-up check did not reload, so it needs only a short pause.
+    await Future.delayed(Duration(milliseconds: reloaded ? 2000 : 500));
     if (!_monitoring) return;
 
     _report = Completer<Map<String, dynamic>>();
 
     try {
       await _c.runJavaScript(_js);
+      _addLog('reading page');
       await _c
           .runJavaScript('window.__sb.scan(${jsonEncode(widget.months)}, ${jsonEncode(widget.colors)});');
       final r = await _report!.future.timeout(const Duration(seconds: 40));
@@ -689,10 +731,7 @@ class _HomePageState extends State<HomePage> {
 
       final summary = sb.toString();
 
-      if (summary != _lastSummary) {
-        _addLog(summary);
-        _lastSummary = summary;
-      }
+      _addLog(summary);
 
       final sample = (r['sample'] ?? '').toString();
 
@@ -706,6 +745,7 @@ class _HomePageState extends State<HomePage> {
         return;
       }
 
+      _addLog('check #$_cycles: no availability');
       _status = 'Check #$_cycles at ${TimeOfDay.now().format(context)}: no availability';
     }
 
@@ -724,6 +764,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _stopAlarm() {
+    _addLog('alarm stopped');
     _player.stop();
     WakelockPlus.disable();
 
@@ -744,14 +785,28 @@ class _HomePageState extends State<HomePage> {
           children: [
             Align(
               alignment: Alignment.centerRight,
-              child: TextButton(
-                onPressed: () =>
-                    Clipboard.setData(ClipboardData(text: _log.join('\n'))),
-                child: const Text('Copy log'),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextButton(
+                    onPressed: () {
+                      _log.clear();
+                      _addLog('log cleared');
+                      Navigator.pop(context);
+                    },
+                    child: const Text('Clear'),
+                  ),
+                  TextButton(
+                    onPressed: () => Clipboard.setData(
+                        ClipboardData(text: _log.join('\n'))),
+                    child: const Text('Copy log'),
+                  ),
+                ],
               ),
             ),
             Expanded(
               child: SingleChildScrollView(
+                reverse: true,
                 padding: const EdgeInsets.all(8),
                 child: SelectableText(
                   _log.isEmpty ? '(empty)' : _log.join('\n'),
@@ -810,13 +865,10 @@ class _HomePageState extends State<HomePage> {
                       ),
                       const SizedBox(width: 6),
                       OutlinedButton(
-                        onPressed: () => _trigger('TEST'),
-                        child: const Text('Test'),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.bug_report),
                         onPressed: _showLog,
+                        child: const Text('Log'),
                       ),
+                      const SizedBox(width: 6),
                       DropdownButton<int>(
                         value: _intervalSec,
                         items: const [30, 45, 60, 120]
@@ -827,6 +879,7 @@ class _HomePageState extends State<HomePage> {
                             .toList(),
                         onChanged: (v) {
                           if (v != null) {
+                            _addLog('interval changed to $v s');
                             setState(() => _intervalSec = v);
                           }
                         },
