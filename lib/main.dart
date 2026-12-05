@@ -61,6 +61,12 @@ class AlertApp extends StatelessWidget {
 
 const kMonths = {'DEC': 'December', 'JAN': 'January', 'FEB': 'February'};
 
+const kColors = {
+  'green': 'Green',
+  'other': 'Other colour',
+  'red': 'Red (for testing)',
+};
+
 class SetupPage extends StatefulWidget {
   const SetupPage({super.key});
 
@@ -74,6 +80,7 @@ class _SetupPageState extends State<SetupPage> {
   final _pass = TextEditingController();
   final Set<String> _months = {'DEC', 'JAN'};
   bool _hide = true;
+  final Set<String> _colors = {'green', 'other'};
 
   @override
   void initState() {
@@ -85,10 +92,16 @@ class _SetupPageState extends State<SetupPage> {
     final u = await _store.read(key: 'user');
     final p = await _store.read(key: 'pass');
     final m = await _store.read(key: 'months');
+    final c = await _store.read(key: 'colors');
     if (!mounted) return;
     setState(() {
       _user.text = u ?? '';
       _pass.text = p ?? '';
+      if (c != null && c.isNotEmpty) {
+        _colors
+          ..clear()
+          ..addAll(c.split(',').where(kColors.containsKey));
+      }
       if (m != null && m.isNotEmpty) {
         _months
           ..clear()
@@ -105,18 +118,23 @@ class _SetupPageState extends State<SetupPage> {
   }
 
   Future<void> _go() async {
-    if (_user.text.trim().isEmpty || _pass.text.isEmpty || _months.isEmpty) {
+    if (_user.text.trim().isEmpty || _pass.text.isEmpty ||
+        _months.isEmpty ||
+        _colors.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Enter username, password and month')));
+          const SnackBar(content: Text('Enter username, password, month and colour')));
       return;
     }
     await _store.write(key: 'user', value: _user.text.trim());
     await _store.write(key: 'pass', value: _pass.text);
     await _store.write(key: 'months', value: _months.join(','));
+    await _store.write(key: 'colors', value: _colors.join(','));
     if (!mounted) return;
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => HomePage(months: _months.toList())),
+      MaterialPageRoute(
+          builder: (_) =>
+              HomePage(months: _months.toList(), colors: _colors.toList())),
     );
   }
 
@@ -158,6 +176,20 @@ class _SetupPageState extends State<SetupPage> {
                   ),
               ],
             ),
+            const SizedBox(height: 20),
+            const Text('Alarm on colour'),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final e in kColors.entries)
+                  FilterChip(
+                    label: Text(e.value),
+                    selected: _colors.contains(e.key),
+                    onSelected: (on) => setState(
+                        () => on ? _colors.add(e.key) : _colors.remove(e.key)),
+                  ),
+              ],
+            ),
             const SizedBox(height: 24),
             FilledButton(onPressed: _go, child: const Text('Save and Start')),
           ],
@@ -166,9 +198,10 @@ class _SetupPageState extends State<SetupPage> {
 }
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key, required this.months});
+  const HomePage({super.key, required this.months, required this.colors});
 
   final List<String> months;
+  final List<String> colors;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -189,7 +222,8 @@ class _HomePageState extends State<HomePage> {
   String _hitText = '';
   String _status =
       'Starting...';
-  int _intervalSec = 45;
+  int _intervalSec = 30;
+  int _run = 0;
   int _cycles = 0;
   String _lastSummary = '';
   bool _sampleLogged = false;
@@ -426,7 +460,7 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  Future<void> _start() async {
+  Future<void> _start({bool waitFirst = false}) async {
     if (_monitoring) return;
     _loginTries = 0;
     _fastTries = 0;
@@ -438,7 +472,8 @@ class _HomePageState extends State<HomePage> {
       _status = 'Monitoring started';
     });
     _addLog('monitor start, every $_intervalSec s');
-    _loop();
+    if (waitFirst) _skipReload = false;
+    _loop(++_run, waitFirst);
   }
 
   void _stop() {
@@ -450,8 +485,14 @@ class _HomePageState extends State<HomePage> {
     WakelockPlus.disable();
   }
 
-  Future<void> _loop() async {
-    while (_monitoring && mounted) {
+  Future<void> _loop(int run, bool waitFirst) async {
+    bool active() => _monitoring && mounted && run == _run;
+    if (waitFirst) {
+      for (var i = 0; i < _intervalSec && active(); i++) {
+        await Future.delayed(const Duration(seconds: 1));
+      }
+    }
+    while (active()) {
       _fast = false;
       await _cycle();
       var wait = _intervalSec;
@@ -460,7 +501,7 @@ class _HomePageState extends State<HomePage> {
         _skipReload = true;
         wait = 2;
       }
-      for (var i = 0; i < wait && _monitoring && mounted; i++) {
+      for (var i = 0; i < wait && active(); i++) {
         await Future.delayed(const Duration(seconds: 1));
       }
     }
@@ -491,7 +532,7 @@ class _HomePageState extends State<HomePage> {
     try {
       await _c.runJavaScript(_js);
       await _c
-          .runJavaScript('window.__sb.scan(${jsonEncode(widget.months)});');
+          .runJavaScript('window.__sb.scan(${jsonEncode(widget.months)}, ${jsonEncode(widget.colors)});');
       final r = await _report!.future.timeout(const Duration(seconds: 40));
       _handle(r);
       if (r['state'] == 'login') {
@@ -557,7 +598,7 @@ class _HomePageState extends State<HomePage> {
         return;
       }
 
-      _status = 'Check #$_cycles: no availability';
+      _status = 'Check #$_cycles at ${TimeOfDay.now().format(context)}: no availability';
     }
 
     if (mounted) setState(() {});
@@ -579,8 +620,9 @@ class _HomePageState extends State<HomePage> {
 
     setState(() {
       _alarm = false;
-      _status = 'Alarm stopped. Book now, then tap Start again.';
+      _status = 'Alarm stopped. Next check in $_intervalSec s. Tap Stop to book.';
     });
+    _start(waitFirst: true);
   }
 
   void _showLog() {
@@ -653,7 +695,7 @@ class _HomePageState extends State<HomePage> {
                       ),
                       Expanded(
                         child: FilledButton(
-                          onPressed: _monitoring ? _stop : _start,
+                          onPressed: _monitoring ? _stop : () => _start(),
                           child: Text(_monitoring ? 'Stop' : 'Start'),
                         ),
                       ),
@@ -897,6 +939,8 @@ const String _js = r'''
     return p ? p.textContent.trim() : '?';
   }
 
+  let alertOn = ['green', 'other'];
+
   function scanMonth(){
     let list = Array.from(
       document.querySelectorAll('td[role=gridcell]')
@@ -936,17 +980,19 @@ const String _js = r'''
         e.getAttribute('aria-selected') === 'true' ||
         !!e.querySelector('[aria-selected=true]');
 
+      let hit = false;
       if (k === 'red'){
         out.red++;
         if (!sample) sample = e.outerHTML.slice(0, 300);
+        hit = true;
       }
       else if (k === 'green'){
         out.green++;
-        out.hitDays.push(day);
+        hit = true;
       }
       else if (k === 'other' && !sel){
         out.other++;
-        out.hitDays.push(day);
+        hit = true;
       }
       else if (isDisabled(e)){
         out.disabled++;
@@ -954,6 +1000,7 @@ const String _js = r'''
       else {
         out.plain++;
       }
+      if (hit && alertOn.indexOf(k) >= 0) out.hitDays.push(day);
     });
 
     return {
@@ -1006,7 +1053,8 @@ const String _js = r'''
     if (bd) bd.click();
   }
 
-  async function scan(want){
+  async function scan(want, colors){
+    if (colors) alertOn = colors;
     try {
       if (loginShown()){
         send({ state: 'login' });
