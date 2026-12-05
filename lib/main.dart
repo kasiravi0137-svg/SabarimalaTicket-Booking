@@ -1,13 +1,45 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_ringtone_player/flutter_ringtone_player.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 const kStartUrl = 'https://sabarimalaonline.org/#/login';
+
+// Builds a one second beep-beep WAV in memory, so no sound file is needed.
+Uint8List buildBeep() {
+  const rate = 22050;
+  final d = ByteData(44 + rate * 2);
+  void text(int at, String s) {
+    for (var i = 0; i < s.length; i++) {
+      d.setUint8(at + i, s.codeUnitAt(i));
+    }
+  }
+
+  text(0, 'RIFF');
+  d.setUint32(4, 36 + rate * 2, Endian.little);
+  text(8, 'WAVEfmt ');
+  d.setUint32(16, 16, Endian.little);
+  d.setUint16(20, 1, Endian.little);
+  d.setUint16(22, 1, Endian.little);
+  d.setUint32(24, rate, Endian.little);
+  d.setUint32(28, rate * 2, Endian.little);
+  d.setUint16(32, 2, Endian.little);
+  d.setUint16(34, 16, Endian.little);
+  text(36, 'data');
+  d.setUint32(40, rate * 2, Endian.little);
+  for (var i = 0; i < rate; i++) {
+    final on = (i * 4 ~/ rate).isEven;
+    final v = on ? (sin(2 * pi * 1500 * i / rate) * 30000).round() : 0;
+    d.setInt16(44 + i * 2, v, Endian.little);
+  }
+  return d.buffer.asUint8List();
+}
 
 void main() => runApp(const AlertApp());
 
@@ -35,6 +67,7 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   late final WebViewController _c;
+  final AudioPlayer _player = AudioPlayer();
   final List<String> _log = [];
   bool _monitoring = false;
   bool _alarm = false;
@@ -77,10 +110,30 @@ class _HomePageState extends State<HomePage> {
       ..loadRequest(Uri.parse(kStartUrl));
   }
 
+  Future<void> _sound({required bool loop}) async {
+    try {
+      await _player.stop();
+      await _player.setAudioContext(AudioContext(
+        android: const AudioContextAndroid(
+          usageType: AndroidUsageType.alarm,
+          contentType: AndroidContentType.sonification,
+          audioFocus: AndroidAudioFocus.gainTransient,
+        ),
+      ));
+      await _player.setReleaseMode(loop ? ReleaseMode.loop : ReleaseMode.stop);
+      await _player.play(
+        BytesSource(buildBeep(), mimeType: 'audio/wav'),
+        volume: 1.0,
+      );
+    } catch (e) {
+      _addLog('sound error: $e');
+    }
+  }
+
   @override
   void dispose() {
     _monitoring = false;
-    FlutterRingtonePlayer().stop();
+    _player.dispose();
     WakelockPlus.disable();
     super.dispose();
   }
@@ -157,7 +210,7 @@ class _HomePageState extends State<HomePage> {
     if (state == 'login') {
       _status = 'Login page vachindi. Malli login avvandi.';
       _addLog('login needed');
-      FlutterRingtonePlayer().playNotification();
+      _sound(loop: false);
     } else if (state == 'no_calendar') {
       _status = 'Calendar dorakaledu. Virtual-Q page lo undandi.';
       _addLog('no calendar: ${jsonEncode(r['diag'])}');
@@ -208,19 +261,12 @@ class _HomePageState extends State<HomePage> {
     _hitText = text;
     _addLog('HIT: $text');
 
-    FlutterRingtonePlayer().play(
-      android: AndroidSounds.alarm,
-      ios: IosSounds.alarm,
-      looping: true,
-      volume: 1.0,
-      asAlarm: true,
-    );
-
+    _sound(loop: true);
     if (mounted) setState(() {});
   }
 
   void _stopAlarm() {
-    FlutterRingtonePlayer().stop();
+    _player.stop();
     WakelockPlus.disable();
 
     setState(() {
