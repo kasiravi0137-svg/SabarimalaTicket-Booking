@@ -98,6 +98,8 @@ class _SetupPageState extends State<SetupPage> {
   final _pass = TextEditingController();
   final Set<String> _months = {'DEC', 'JAN'};
   bool _hide = true;
+  bool _loaded = false;
+  bool _editing = true;
   final Set<String> _colors = {'green', 'other'};
 
   @override
@@ -115,6 +117,8 @@ class _SetupPageState extends State<SetupPage> {
     setState(() {
       _user.text = u ?? '';
       _pass.text = p ?? '';
+      _editing = _user.text.isEmpty || _pass.text.isEmpty;
+      _loaded = true;
       if (c != null && c.isNotEmpty) {
         _colors
           ..clear()
@@ -148,6 +152,7 @@ class _SetupPageState extends State<SetupPage> {
     await _store.write(key: 'months', value: _months.join(','));
     await _store.write(key: 'colors', value: _colors.join(','));
     if (!mounted) return;
+    setState(() => _editing = false);
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -156,12 +161,39 @@ class _SetupPageState extends State<SetupPage> {
     );
   }
 
+  Widget _row(IconData icon, String label, String value) => Card(
+        child: ListTile(
+          leading: Icon(icon),
+          title: Text(label),
+          subtitle: Text(value, style: const TextStyle(fontSize: 18)),
+        ),
+      );
+
+  // Read-only view of the saved details.
+  List<Widget> _summary() => [
+        _row(Icons.person, 'Username', _user.text),
+        _row(Icons.lock, 'Password', '••••••••'),
+        _row(Icons.calendar_month, 'Months',
+            kMonths.keys.where(_months.contains).map((k) => kMonths[k]).join(', ')),
+        _row(Icons.palette, 'Alarm on colour',
+            kColors.keys.where(_colors.contains).map((k) => kColors[k]).join(', ')),
+        const SizedBox(height: 24),
+        FilledButton(onPressed: _go, child: const Text('Start')),
+        const SizedBox(height: 8),
+        OutlinedButton(
+          onPressed: () => setState(() => _editing = true),
+          child: const Text('Edit details'),
+        ),
+      ];
+
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('Ayyappa Alert')),
-        body: ListView(
+        body: !_loaded
+            ? const Center(child: CircularProgressIndicator())
+            : ListView(
           padding: const EdgeInsets.all(20),
-          children: [
+          children: !_editing ? _summary() : [
             TextField(
               controller: _user,
               decoration: const InputDecoration(
@@ -459,8 +491,12 @@ class _HomePageState extends State<HomePage> {
       final target = _qUrl;
       if (target != null && await _c.currentUrl() != target) {
         await _c.loadRequest(Uri.parse(target));
-        _fast = true;
-        return;
+        await Future.delayed(const Duration(seconds: 3));
+        // If the site sent us elsewhere, fall through and click the card.
+        if (await _c.currentUrl() == target) {
+          _fast = true;
+          return;
+        }
       }
       // The dashboard can take a few seconds to draw, so try several times.
       Object res = '';
