@@ -36,6 +36,11 @@ jobs:
         run: |
           set -o pipefail
           flutter pub get 2>&1 | tee build.log
+          # ringtone plugin compiles against android-33; override it to 36
+          f=$(find "${PUB_CACHE:-$HOME/.pub-cache}" -path '*/flutter_ringtone_player-*/android/build.gradle' | head -1)
+          printf '\nandroid {\n    compileSdkVersion 36\n}\n' >> "$f"
+          echo "patched $f" | tee -a build.log
+          tail -n 4 "$f"
           flutter build apk --release 2>&1 | tee -a build.log
 
       - name: Summary
