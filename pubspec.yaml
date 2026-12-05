@@ -10,6 +10,7 @@ dependencies:
   flutter:
     sdk: flutter
   webview_flutter: ^4.10.0
+  flutter_secure_storage: ^10.0.0
   audioplayers: ^6.1.0
   wakelock_plus: ^1.2.8
 
