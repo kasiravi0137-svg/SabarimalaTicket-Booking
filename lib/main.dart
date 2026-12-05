@@ -72,6 +72,9 @@ class _HomePageState extends State<HomePage> {
   final _store = const FlutterSecureStorage();
   String? _qUrl;
   int _loginTries = 0;
+  int _fastTries = 0;
+  bool _fast = false;
+  bool _skipReload = false;
   final List<String> _log = [];
   bool _monitoring = false;
   bool _alarm = false;
@@ -253,22 +256,45 @@ class _HomePageState extends State<HomePage> {
         return;
       }
       _addLog('auto login try $_loginTries');
-      await Future.delayed(const Duration(seconds: 8));
-      final url = await _c.currentUrl() ?? '';
-      final target = _qUrl;
-      if (!url.toLowerCase().contains('login') && target != null) {
-        await _c.loadRequest(Uri.parse(target));
+      for (var i = 0; i < 12; i++) {
+        await Future.delayed(const Duration(seconds: 1));
+        final url = await _c.currentUrl() ?? '';
+        if (!url.toLowerCase().contains('login')) {
+          _addLog('login ok');
+          await Future.delayed(const Duration(seconds: 1));
+          await _goVirtualQ();
+          return;
+        }
       }
+      _addLog('still on login page');
     } catch (e) {
       _addLog('auto login error: $e');
+    }
+  }
+
+  // Opens the Virtual-Q page: saved address first, otherwise the menu item.
+  Future<void> _goVirtualQ() async {
+    try {
+      final target = _qUrl;
+      if (target != null && await _c.currentUrl() != target) {
+        await _c.loadRequest(Uri.parse(target));
+        _fast = true;
+        return;
+      }
+      final res = await _c.runJavaScriptReturningResult(_goJs);
+      _addLog('virtual-q: $res');
+      if (res.toString().contains('clicked')) _fast = true;
+    } catch (e) {
+      _addLog('virtual-q error: $e');
     }
   }
 
   Future<void> _start() async {
     if (_monitoring) return;
     _loginTries = 0;
-    final url = await _c.currentUrl();
-    if (url != null && !url.toLowerCase().contains('login')) _qUrl = url;
+    _fastTries = 0;
+    _skipReload = true;
+    _qUrl = await _store.read(key: 'qurl');
     await WakelockPlus.enable();
     setState(() {
       _monitoring = true;
@@ -289,8 +315,15 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _loop() async {
     while (_monitoring && mounted) {
+      _fast = false;
       await _cycle();
-      for (var i = 0; i < _intervalSec && _monitoring && mounted; i++) {
+      var wait = _intervalSec;
+      if (_fast && _fastTries < 3) {
+        _fastTries++;
+        _skipReload = true;
+        wait = 2;
+      }
+      for (var i = 0; i < wait && _monitoring && mounted; i++) {
         await Future.delayed(const Duration(seconds: 1));
       }
     }
@@ -302,14 +335,18 @@ class _HomePageState extends State<HomePage> {
     _pageDone = Completer<void>();
 
     try {
-      await _c.reload();
-      await _pageDone!.future.timeout(const Duration(seconds: 30));
+      if (_skipReload) {
+        _skipReload = false;
+      } else {
+        await _c.reload();
+        await _pageDone!.future.timeout(const Duration(seconds: 30));
+      }
     } catch (_) {
       _addLog('page load timeout');
       return;
     }
 
-    await Future.delayed(const Duration(seconds: 4));
+    await Future.delayed(const Duration(seconds: 2));
     if (!_monitoring) return;
 
     _report = Completer<Map<String, dynamic>>();
@@ -321,8 +358,16 @@ class _HomePageState extends State<HomePage> {
       _handle(r);
       if (r['state'] == 'login') {
         await _autoLogin();
+      } else if (r['state'] == 'no_calendar') {
+        await _goVirtualQ();
       } else if (r['state'] == 'ok') {
         _loginTries = 0;
+        _fastTries = 0;
+        final url = await _c.currentUrl();
+        if (url != null) {
+          _qUrl = url;
+          await _store.write(key: 'qurl', value: url);
+        }
       }
     } catch (e) {
       _addLog('cycle error: $e');
@@ -553,6 +598,22 @@ class _HomePageState extends State<HomePage> {
     );
   }
 }
+
+// Clicks the smallest visible link or button that mentions Virtual-Q.
+const String _goJs = r'''
+(function(){
+  var list = Array.from(document.querySelectorAll('a,button,[role=button],[role=menuitem],[routerlink],mat-card,li'))
+    .filter(function(e){
+      var r = e.getBoundingClientRect();
+      var t = (e.textContent || '').trim();
+      return r.width > 8 && r.height > 8 && t.length < 60 && /virtual[\s-]*q/i.test(t);
+    })
+    .sort(function(a, b){ return a.textContent.length - b.textContent.length; });
+  if (!list.length) return 'not found: ' + location.hash;
+  list[0].click();
+  return 'clicked';
+})();
+''';
 
 // Page script: opens the Virtual-Q date calendar, reads the colour of every
 // day cell for several months, and reports back through the "Report" channel.
