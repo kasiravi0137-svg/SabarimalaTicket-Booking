@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -40,6 +41,23 @@ Uint8List buildBeep() {
     d.setInt16(44 + i * 2, v, Endian.little);
   }
   return d.buffer.asUint8List();
+}
+
+// The foreground service only keeps the app alive; checking stays in the page.
+@pragma('vm:entry-point')
+void startCallback() {
+  FlutterForegroundTask.setTaskHandler(KeepAliveHandler());
+}
+
+class KeepAliveHandler extends TaskHandler {
+  @override
+  Future<void> onStart(DateTime timestamp, TaskStarter starter) async {}
+
+  @override
+  void onRepeatEvent(DateTime timestamp) {}
+
+  @override
+  Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {}
 }
 
 void main() => runApp(const AlertApp());
@@ -295,6 +313,7 @@ class _HomePageState extends State<HomePage> {
   void dispose() {
     _monitoring = false;
     _player.dispose();
+    FlutterForegroundTask.stopService();
     WakelockPlus.disable();
     super.dispose();
   }
@@ -354,6 +373,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _needUser(String msg) {
+    _notify('Ayyappa Alert needs you', msg);
     if (mounted) setState(() => _status = msg);
     _addLog(msg);
     _sound(loop: false);
@@ -460,13 +480,64 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  Future<void> _startService() async {
+    try {
+      final perm = await FlutterForegroundTask.checkNotificationPermission();
+      if (perm != NotificationPermission.granted) {
+        await FlutterForegroundTask.requestNotificationPermission();
+      }
+      if (!await FlutterForegroundTask.isIgnoringBatteryOptimizations) {
+        await FlutterForegroundTask.requestIgnoreBatteryOptimization();
+      }
+      FlutterForegroundTask.init(
+        androidNotificationOptions: AndroidNotificationOptions(
+          channelId: 'ayyappa_alert',
+          channelName: 'Ayyappa Alert',
+          channelImportance: NotificationChannelImportance.HIGH,
+          priority: NotificationPriority.HIGH,
+          onlyAlertOnce: false,
+        ),
+        iosNotificationOptions: const IOSNotificationOptions(),
+        foregroundTaskOptions: ForegroundTaskOptions(
+          eventAction: ForegroundTaskEventAction.nothing(),
+          allowWakeLock: true,
+          allowWifiLock: true,
+        ),
+      );
+      if (await FlutterForegroundTask.isRunningService) {
+        await _notify('Ayyappa Alert is monitoring', 'Tap to open');
+      } else {
+        await FlutterForegroundTask.startService(
+          serviceId: 256,
+          serviceTypes: [ForegroundServiceTypes.specialUse],
+          notificationTitle: 'Ayyappa Alert is monitoring',
+          notificationText: 'Tap to open',
+          callback: startCallback,
+        );
+      }
+    } catch (e) {
+      _addLog('background service error: $e');
+    }
+  }
+
+  Future<void> _notify(String title, String text) async {
+    try {
+      await FlutterForegroundTask.updateService(
+        notificationTitle: title,
+        notificationText: text,
+      );
+    } catch (e) {
+      _addLog('notification error: $e');
+    }
+  }
+
   Future<void> _start({bool waitFirst = false}) async {
     if (_monitoring) return;
     _loginTries = 0;
     _fastTries = 0;
     _skipReload = true;
     _qUrl = await _store.read(key: 'qurl');
-    await WakelockPlus.enable();
+    await _startService();
     setState(() {
       _monitoring = true;
       _status = 'Monitoring started';
@@ -477,6 +548,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _stop() {
+    FlutterForegroundTask.stopService();
     setState(() {
       _monitoring = false;
       _status = 'Monitoring stopped';
@@ -609,6 +681,7 @@ class _HomePageState extends State<HomePage> {
     _alarm = true;
     _hitText = text;
     _addLog('HIT: $text');
+    _notify('TICKETS AVAILABLE!', text);
 
     _sound(loop: true);
     if (mounted) setState(() {});
