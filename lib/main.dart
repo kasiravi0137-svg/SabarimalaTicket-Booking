@@ -60,6 +60,28 @@ class KeepAliveHandler extends TaskHandler {
   Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {}
 }
 
+// The app works up to and including 19 January 2027.
+final kExpiry = DateTime(2027, 1, 20);
+
+bool isExpired() => !DateTime.now().isBefore(kExpiry);
+
+class ExpiredPage extends StatelessWidget {
+  const ExpiredPage({super.key});
+
+  @override
+  Widget build(BuildContext context) => const PopScope(
+        canPop: false,
+        child: Scaffold(
+          body: Center(
+            child: Text(
+              'App was expired',
+              style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ),
+      );
+}
+
 void main() => runApp(const AlertApp());
 
 class AlertApp extends StatelessWidget {
@@ -73,7 +95,7 @@ class AlertApp extends StatelessWidget {
           colorSchemeSeed: const Color(0xFFCC8400),
           useMaterial3: true,
         ),
-        home: const SetupPage(),
+        home: isExpired() ? const ExpiredPage() : const SetupPage(),
       );
 }
 
@@ -140,6 +162,11 @@ class _SetupPageState extends State<SetupPage> {
   }
 
   Future<void> _go() async {
+    if (isExpired()) {
+      Navigator.pushAndRemoveUntil(context,
+          MaterialPageRoute(builder: (_) => const ExpiredPage()), (_) => false);
+      return;
+    }
     if (_user.text.trim().isEmpty || _pass.text.isEmpty ||
         _months.isEmpty ||
         _colors.isEmpty) {
@@ -653,6 +680,17 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _cycle() async {
+    if (isExpired()) {
+      _addLog('app expired');
+      _monitoring = false;
+      FlutterForegroundTask.stopService();
+      WakelockPlus.disable();
+      if (mounted) {
+        Navigator.pushAndRemoveUntil(context,
+            MaterialPageRoute(builder: (_) => const ExpiredPage()), (_) => false);
+      }
+      return;
+    }
     _cycles++;
     setState(() => _status = 'Check #$_cycles running...');
     _pageDone = Completer<void>();
