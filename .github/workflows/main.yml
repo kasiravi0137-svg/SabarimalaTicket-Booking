@@ -30,6 +30,22 @@ jobs:
           rm -rf test
           sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <application#' android/app/src/main/AndroidManifest.xml
 
+      - name: App name and icon
+        run: |
+          mkdir -p android/app/src/main/res/drawable
+          cat > android/app/src/main/res/drawable/ic_app.xml <<'XML'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+            <path android:fillColor="#2F1D44" android:pathData="M54,4a50,50 0,1 1,-0.1 0z"/>
+            <path android:fillColor="#FFB300" android:pathData="M54,24c-13,0 -21,10 -21,24v16l-7,10h56l-7,-10V48c0,-14 -8,-24 -21,-24z"/>
+            <path android:fillColor="#FFB300" android:pathData="M45,78a9,9 0,0 0,18 0z"/>
+          </vector>
+          XML
+          m=android/app/src/main/AndroidManifest.xml
+          sed -i 's#android:label="[^"]*"#android:label="Ayyappa Alert"#; s#android:icon="[^"]*"#android:icon="@drawable/ic_app"#' $m
+          grep -E 'android:(label|icon)' $m
+
       - name: Build APK
         id: build
         continue-on-error: true
