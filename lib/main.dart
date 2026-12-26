@@ -4,12 +4,14 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 const kStartUrl = 'https://sabarimalaonline.org/#/login';
 
@@ -501,10 +503,32 @@ class _HomePageState extends State<HomePage> {
         ),
       )
       ..loadRequest(Uri.parse(kStartUrl));
+    // Lets the website's "choose file" buttons open the phone's file picker.
+    final platform = _c.platform;
+    if (platform is AndroidWebViewController) {
+      platform.setOnShowFileSelector(_pickFile);
+    }
     _autoStart();
     // Fills the nominee table (and sets the clean-project option to No)
     // whenever the booking page shows them.
     _fillTimer = Timer.periodic(const Duration(seconds: 3), (_) => _autofill());
+  }
+
+  Future<List<String>> _pickFile(FileSelectorParams params) async {
+    try {
+      final res = await FilePicker.platform.pickFiles(
+        allowMultiple: params.mode == FileSelectorMode.openMultiple,
+      );
+      if (res == null) return [];
+      _addLog('file chosen');
+      return res.files
+          .where((f) => f.path != null)
+          .map((f) => Uri.file(f.path!).toString())
+          .toList();
+    } catch (e) {
+      _addLog('file picker error: $e');
+      return [];
+    }
   }
 
   Timer? _fillTimer;
