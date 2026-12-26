@@ -101,6 +101,17 @@ class AlertApp extends StatelessWidget {
 
 const kMonths = {'DEC': 'December', 'JAN': 'January', 'FEB': 'February'};
 
+const kRoutes = {
+  'Erumely (46 Kms)': 'Erumely - Kalaketti Traditional Path - 46 Kms',
+  'Vandiperiyar (16 Kms)': 'Vandiperiyar - Sathram - Pulmedu - 16 Kms',
+  'Pamba (4 Kms)': 'Pamba - Marakkoottam - 4 Kms',
+};
+
+const kRelations = [
+  'Father', 'Mother', 'Brother', 'Sister', 'Son', 'Daughter',
+  'Husband', 'Wife', 'Friend', 'Other',
+];
+
 const kColors = {
   'green': 'Green',
   'other': 'Other colour',
@@ -123,6 +134,14 @@ class _SetupPageState extends State<SetupPage> {
   bool _loaded = false;
   bool _editing = true;
   final Set<String> _colors = {'green', 'other'};
+  bool _nomOn = false;
+  final _nomName = TextEditingController();
+  final _nomAge = TextEditingController();
+  String _nomRel = 'Brother';
+  bool _slotOn = true;
+  String _route = 'Erumely (46 Kms)';
+  bool _useCount = false;
+  int _minCount = 5;
 
   @override
   void initState() {
@@ -135,12 +154,28 @@ class _SetupPageState extends State<SetupPage> {
     final p = await _store.read(key: 'pass');
     final m = await _store.read(key: 'months');
     final c = await _store.read(key: 'colors');
+    final nOn = await _store.read(key: 'nom_on');
+    final nName = await _store.read(key: 'nom_name');
+    final nAge = await _store.read(key: 'nom_age');
+    final nRel = await _store.read(key: 'nom_rel');
+    final sOn = await _store.read(key: 'slot_on');
+    final sRoute = await _store.read(key: 'slot_route');
+    final sCount = await _store.read(key: 'slot_count');
+    final sMin = await _store.read(key: 'slot_min');
     if (!mounted) return;
     setState(() {
       _user.text = u ?? '';
       _pass.text = p ?? '';
       _editing = _user.text.isEmpty || _pass.text.isEmpty;
       _loaded = true;
+      _nomOn = nOn == '1';
+      _nomName.text = nName ?? '';
+      _nomAge.text = nAge ?? '';
+      if (nRel != null && kRelations.contains(nRel)) _nomRel = nRel;
+      if (sOn != null) _slotOn = sOn == '1';
+      if (sRoute != null && kRoutes.containsKey(sRoute)) _route = sRoute;
+      _useCount = sCount == '1';
+      _minCount = int.tryParse(sMin ?? '') ?? 5;
       if (c != null && c.isNotEmpty) {
         _colors
           ..clear()
@@ -158,6 +193,8 @@ class _SetupPageState extends State<SetupPage> {
   void dispose() {
     _user.dispose();
     _pass.dispose();
+    _nomName.dispose();
+    _nomAge.dispose();
     super.dispose();
   }
 
@@ -169,22 +206,49 @@ class _SetupPageState extends State<SetupPage> {
     }
     if (_user.text.trim().isEmpty || _pass.text.isEmpty ||
         _months.isEmpty ||
-        _colors.isEmpty) {
+        _colors.isEmpty ||
+        (_nomOn &&
+            (_nomName.text.trim().isEmpty || _nomAge.text.trim().isEmpty))) {
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Enter username, password, month and colour')));
+          const SnackBar(content: Text('Enter username, password, month, colour and nominee details')));
       return;
     }
     await _store.write(key: 'user', value: _user.text.trim());
     await _store.write(key: 'pass', value: _pass.text);
     await _store.write(key: 'months', value: _months.join(','));
     await _store.write(key: 'colors', value: _colors.join(','));
+    await _store.write(key: 'nom_on', value: _nomOn ? '1' : '0');
+    await _store.write(key: 'nom_name', value: _nomName.text.trim());
+    await _store.write(key: 'nom_age', value: _nomAge.text.trim());
+    await _store.write(key: 'nom_rel', value: _nomRel);
+    await _store.write(key: 'slot_on', value: _slotOn ? '1' : '0');
+    await _store.write(key: 'slot_route', value: _route);
+    await _store.write(key: 'slot_count', value: _useCount ? '1' : '0');
+    await _store.write(key: 'slot_min', value: _minCount.toString());
     if (!mounted) return;
     setState(() => _editing = false);
     Navigator.push(
       context,
       MaterialPageRoute(
           builder: (_) =>
-              HomePage(months: _months.toList(), colors: _colors.toList())),
+              HomePage(
+              months: _months.toList(),
+              colors: _colors.toList(),
+              nominee: _nomOn
+                  ? {
+                      'name': _nomName.text.trim(),
+                      'age': _nomAge.text.trim(),
+                      'rel': _nomRel,
+                    }
+                  : null,
+              slot: _slotOn
+                  ? {
+                      'route': kRoutes[_route]!,
+                      'useCount': _useCount,
+                      'min': _minCount,
+                      'max': 5,
+                    }
+                  : null)),
     );
   }
 
@@ -204,6 +268,12 @@ class _SetupPageState extends State<SetupPage> {
             kMonths.keys.where(_months.contains).map((k) => kMonths[k]).join(', ')),
         _row(Icons.palette, 'Alarm on colour',
             kColors.keys.where(_colors.contains).map((k) => kColors[k]).join(', ')),
+        _row(Icons.access_time, 'Slot check',
+            _slotOn
+                ? '$_route, ${_useCount ? 'at least $_minCount' : 'any green slot'}'
+                : 'Off'),
+        _row(Icons.family_restroom, 'Nominee',
+            _nomOn ? '${_nomName.text}, ${_nomAge.text}, $_nomRel' : 'Not used'),
         const SizedBox(height: 24),
         FilledButton(onPressed: _go, child: const Text('Start')),
         const SizedBox(height: 8),
@@ -267,6 +337,96 @@ class _SetupPageState extends State<SetupPage> {
                   ),
               ],
             ),
+            const SizedBox(height: 12),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Check slots on green dates'),
+              subtitle: const Text('Picks the date and route, then reads slots'),
+              value: _slotOn,
+              onChanged: (v) => setState(() => _slotOn = v),
+            ),
+            if (_slotOn) ...[
+              const Text('Route'),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final r in kRoutes.keys)
+                    ChoiceChip(
+                      label: Text(r),
+                      selected: _route == r,
+                      onSelected: (_) => setState(() => _route = r),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              const Text('Ring the alarm when'),
+              Wrap(
+                spacing: 8,
+                children: [
+                  ChoiceChip(
+                    label: const Text('Any slot is green'),
+                    selected: !_useCount,
+                    onSelected: (_) => setState(() => _useCount = false),
+                  ),
+                  ChoiceChip(
+                    label: const Text('Availability is at least'),
+                    selected: _useCount,
+                    onSelected: (_) => setState(() => _useCount = true),
+                  ),
+                ],
+              ),
+              if (_useCount)
+                Row(
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.remove),
+                      onPressed: () => setState(
+                          () => _minCount = _minCount > 1 ? _minCount - 1 : 1),
+                    ),
+                    Text('$_minCount', style: const TextStyle(fontSize: 20)),
+                    IconButton(
+                      icon: const Icon(Icons.add),
+                      onPressed: () => setState(() => _minCount++),
+                    ),
+                  ],
+                ),
+            ],
+            const SizedBox(height: 12),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Nominee details'),
+              subtitle: const Text('Same details are filled for every pilgrim'),
+              value: _nomOn,
+              onChanged: (v) => setState(() => _nomOn = v),
+            ),
+            if (_nomOn) ...[
+              TextField(
+                controller: _nomName,
+                textCapitalization: TextCapitalization.words,
+                decoration: const InputDecoration(
+                    labelText: 'Nominee name', border: OutlineInputBorder()),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _nomAge,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                    labelText: 'Nominee age', border: OutlineInputBorder()),
+              ),
+              const SizedBox(height: 12),
+              const Text('Relationship'),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final r in kRelations)
+                    ChoiceChip(
+                      label: Text(r),
+                      selected: _nomRel == r,
+                      onSelected: (_) => setState(() => _nomRel = r),
+                    ),
+                ],
+              ),
+            ],
             const SizedBox(height: 24),
             FilledButton(onPressed: _go, child: const Text('Save and Start')),
           ],
@@ -275,10 +435,17 @@ class _SetupPageState extends State<SetupPage> {
 }
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key, required this.months, required this.colors});
+  const HomePage(
+      {super.key,
+      required this.months,
+      required this.colors,
+      this.nominee,
+      this.slot});
 
   final List<String> months;
   final List<String> colors;
+  final Map<String, String>? nominee;
+  final Map<String, Object>? slot;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -335,6 +502,28 @@ class _HomePageState extends State<HomePage> {
       )
       ..loadRequest(Uri.parse(kStartUrl));
     _autoStart();
+    // Fills the nominee table (and sets the clean-project option to No)
+    // whenever the booking page shows them.
+    _fillTimer = Timer.periodic(const Duration(seconds: 3), (_) => _autofill());
+  }
+
+  Timer? _fillTimer;
+  String _lastFill = '';
+
+  Future<void> _autofill() async {
+    if (!mounted) return;
+    final n = widget.nominee;
+    try {
+      final res = await _c.runJavaScriptReturningResult(
+          '${_fillJs}(${jsonEncode(n?['name'] ?? '')}, ${jsonEncode(n?['age'] ?? '')}, ${jsonEncode(n?['rel'] ?? '')});');
+      final r = res.toString().replaceAll('"', '');
+      if (r != _lastFill && r.isNotEmpty && r != 'none') {
+        _lastFill = r;
+        _addLog('autofill: $r');
+      } else if (r == 'none') {
+        _lastFill = '';
+      }
+    } catch (_) {}
   }
 
   Future<void> _autoStart() async {
@@ -370,6 +559,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
+    _fillTimer?.cancel();
     _monitoring = false;
     _log.add(_line('screen closed'));
     _saveLog();
@@ -679,6 +869,50 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  // True when the website shows its own error page (for example CloudFront 403).
+  Future<bool> _pageError() async {
+    try {
+      final r = await _c.runJavaScriptReturningResult(
+          "(document.body && /403 ERROR|could not be satisfied|Request blocked/i.test(document.body.innerText || '')) ? 1 : 0");
+      return r.toString().contains('1');
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // Reloads every 10 seconds until the error page is gone. Gives up after
+  // 30 tries (5 minutes) so the website is not hit again and again.
+  Future<bool> _retryError() async {
+    const maxTries = 30;
+    for (var i = 1; i <= maxTries && _monitoring && mounted; i++) {
+      _addLog('website error page, retry $i of $maxTries in 10 s');
+      if (mounted) {
+        setState(() => _status = 'Website error. Retry $i of $maxTries in 10 s');
+      }
+      for (var t = 0; t < 10 && _monitoring && mounted; t++) {
+        await Future.delayed(const Duration(seconds: 1));
+      }
+      if (!_monitoring || !mounted) return false;
+      try {
+        _pageDone = Completer<void>();
+        await _c.reload();
+        await _pageDone!.future.timeout(const Duration(seconds: 30));
+      } catch (_) {
+        _addLog('page load timeout during retry');
+        continue;
+      }
+      await Future.delayed(const Duration(seconds: 2));
+      if (!await _pageError()) {
+        _addLog('website back after $i retries');
+        return true;
+      }
+    }
+    if (_monitoring) {
+      _needUser('Website keeps blocking. Open it yourself and try later.');
+    }
+    return false;
+  }
+
   Future<void> _cycle() async {
     if (isExpired()) {
       _addLog('app expired');
@@ -714,14 +948,18 @@ class _HomePageState extends State<HomePage> {
     await Future.delayed(Duration(milliseconds: reloaded ? 2000 : 500));
     if (!_monitoring) return;
 
+    if (await _pageError()) {
+      if (!await _retryError()) return;
+    }
+
     _report = Completer<Map<String, dynamic>>();
 
     try {
       await _c.runJavaScript(_js);
       _addLog('reading page');
       await _c
-          .runJavaScript('window.__sb.scan(${jsonEncode(widget.months)}, ${jsonEncode(widget.colors)});');
-      final r = await _report!.future.timeout(const Duration(seconds: 40));
+          .runJavaScript('window.__sb.scan(${jsonEncode(widget.months)}, ${jsonEncode(widget.colors)}, ${jsonEncode(widget.slot)});');
+      final r = await _report!.future.timeout(const Duration(seconds: 180));
       _handle(r);
       if (r['state'] == 'login') {
         await _autoLogin();
@@ -767,6 +1005,19 @@ class _HomePageState extends State<HomePage> {
         }
       }
 
+      final sr = ((r['slotResults'] as List?) ?? []).cast<Map<String, dynamic>>();
+      for (final x in sr) {
+        final slots = (x['slots'] as List).cast<Map<String, dynamic>>();
+        _addLog('${x['date']}: ${slots.length} of ${x['total']} slots qualify');
+        if (slots.isNotEmpty) {
+          hits.add('${x['date']}: ' +
+              slots.map((v) => '${v['time']} (${v['count']})').join(', '));
+        }
+      }
+      for (final n in ((r['notes'] as List?) ?? [])) {
+        _addLog('note: $n');
+      }
+
       final summary = sb.toString();
 
       _addLog(summary);
@@ -779,7 +1030,7 @@ class _HomePageState extends State<HomePage> {
       }
 
       if (hits.isNotEmpty) {
-        _trigger(hits.join(', '));
+        _trigger(hits.join('\n'));
         return;
       }
 
@@ -979,6 +1230,62 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
+// Runs on the booking page. Sets the Clean Sabarimala option to No and fills
+// empty nominee fields. It never presses a submit button.
+const String _fillJs = r'''
+(function(n, a, r){
+  var out = [];
+  function setVal(el, v){
+    var proto = el.tagName === 'SELECT' ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v);
+    ['input', 'change', 'blur'].forEach(function(t){
+      el.dispatchEvent(new Event(t, {bubbles: true}));
+    });
+  }
+  Array.from(document.querySelectorAll('input[type=radio]')).forEach(function(rd){
+    var lab = ((rd.closest('label') || rd.parentElement || {}).textContent || '').trim();
+    if (lab !== 'No' || rd.checked) return;
+    var p = rd.parentElement;
+    for (var i = 0; i < 6 && p; i++, p = p.parentElement){
+      if (/Clean Sabarimala/i.test(p.textContent || '')){
+        if (p.querySelectorAll('input[type=radio]').length === 2){
+          rd.click();
+          out.push('clean project set to No');
+        }
+        break;
+      }
+    }
+  });
+  if (n){
+    var th = Array.from(document.querySelectorAll('th')).find(function(e){
+      return /Nominee Name/i.test(e.textContent || '');
+    });
+    var table = th ? th.closest('table') : null;
+    if (table){
+      var done = 0, missing = false;
+      Array.from(table.querySelectorAll('tbody tr')).forEach(function(tr){
+        var ins = Array.from(tr.querySelectorAll('input')).filter(function(i){
+          return !i.disabled && !i.readOnly && ['text', 'number', 'tel', ''].indexOf(i.getAttribute('type') || '') >= 0;
+        });
+        var sel = tr.querySelector('select');
+        if (ins[0] && ins[0].value !== n){ setVal(ins[0], n); done++; }
+        if (ins[1] && ins[1].value !== a){ setVal(ins[1], a); done++; }
+        if (sel){
+          var want = r.toLowerCase();
+          var opt = Array.from(sel.options).find(function(o){
+            return (o.textContent || '').trim().toLowerCase() === want;
+          });
+          if (!opt){ missing = true; }
+          else if (sel.value !== opt.value){ setVal(sel, opt.value); done++; }
+        }
+      });
+      if (done) out.push('nominee fields filled: ' + done);
+      if (missing) out.push('relationship option not found: ' + r);
+    }
+  }
+  return out.length ? out.join(', ') : 'none';
+})''';
+
 // Clicks the innermost visible element whose text is Virtual-Q (the dashboard
 // card is a plain box, so any tag is allowed; the click bubbles up to it).
 const String _goJs = r'''
@@ -1167,7 +1474,8 @@ const String _js = r'''
       other: 0,
       plain: 0,
       disabled: 0,
-      hitDays: []
+      hitDays: [],
+      dates: []
     };
 
     let sample = '';
@@ -1200,7 +1508,10 @@ const String _js = r'''
       else {
         out.plain++;
       }
-      if (hit && alertOn.indexOf(k) >= 0) out.hitDays.push(day);
+      if (hit && alertOn.indexOf(k) >= 0){
+        if (k === 'red') out.hitDays.push(day);
+        else out.dates.push({ day: day, kind: k });
+      }
     });
 
     return {
@@ -1253,7 +1564,81 @@ const String _js = r'''
     if (bd) bd.click();
   }
 
-  async function scan(want, colors){
+  // ---- booking form helpers: pick a date, pick the route, read the slots ----
+  function setSel(el, v){
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, v);
+    ['input', 'change', 'blur'].forEach(function(t){
+      el.dispatchEvent(new Event(t, {bubbles: true}));
+    });
+  }
+  function norm(t){ return (t || '').replace(/\s+/g, ' ').trim().toLowerCase(); }
+  async function pickDay(day){
+    const list = Array.from(document.querySelectorAll('td[role=gridcell]')).filter(function(e){
+      return vis(e) && (e.textContent || '').trim() === String(day) && !isDisabled(e);
+    });
+    if (!list.length) return false;
+    (list[0].querySelector('.mat-calendar-body-cell-content') || list[0]).click();
+    return true;
+  }
+  async function pickRoute(label){
+    const want = norm(label);
+    for (let i = 0; i < 20; i++){
+      const s = Array.from(document.querySelectorAll('select')).find(function(x){
+        return Array.from(x.options).some(function(o){ return /Kms/i.test(o.textContent || ''); });
+      });
+      if (s){
+        const opt = Array.from(s.options).find(function(o){ return norm(o.textContent) === want; }) ||
+          Array.from(s.options).find(function(o){ return norm(o.textContent).indexOf(want.split(' - ')[0]) === 0; });
+        if (!opt) return false;
+        if (s.value !== opt.value) setSel(s, opt.value);
+        return true;
+      }
+      await sleep(300);
+    }
+    return false;
+  }
+  function readSlots(){
+    const els = Array.from(document.querySelectorAll('body *')).filter(function(e){
+      return /^Availability\s*:\s*\d+$/i.test((e.textContent || '').trim()) && vis(e);
+    });
+    const inner = els.filter(function(e){ return !els.some(function(o){ return o !== e && e.contains(o); }); });
+    return inner.map(function(e){
+      const count = parseInt((e.textContent || '').replace(/\D/g, ''), 10);
+      let c = bgOf(e);
+      if (!c && e.parentElement) c = bgOf(e.parentElement);
+      let time = '?';
+      let p = e;
+      for (let i = 0; i < 4 && p; i++, p = p.parentElement){
+        const m = (p.textContent || '').match(/\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}/);
+        if (m){ time = m[0].replace(/\s+/g, ''); break; }
+      }
+      return { time: time, count: count, color: kind(c) };
+    });
+  }
+  async function waitSlots(prev){
+    let last = '', stable = 0, same = 0;
+    for (let i = 0; i < 30; i++){
+      await sleep(400);
+      const s = readSlots();
+      const sig = JSON.stringify(s);
+      if (!s.length) continue;
+      if (sig === prev){ if (++same >= 6) return s; continue; }
+      if (sig === last){ if (++stable >= 2) return s; }
+      else { last = sig; stable = 0; }
+    }
+    return readSlots();
+  }
+  async function checkDate(c, route, nowIdx){
+    if (!(await openCal())) return { err: 'calendar did not open' };
+    if (!(await goTo(c.t, nowIdx))) return { err: 'month not found' };
+    const prev = JSON.stringify(readSlots());
+    if (!(await pickDay(c.day))) return { err: 'date not clickable' };
+    await sleep(800);
+    if (!(await pickRoute(route))) return { err: 'route not found' };
+    return { slots: await waitSlots(prev) };
+  }
+
+  async function scan(want, colors, opts){
     if (colors) alertOn = colors;
     try {
       if (loginShown()){
@@ -1289,8 +1674,9 @@ const String _js = r'''
         if (!(await goTo(t, nowIdx))) continue;
         const m = scanMonth();
         m.out.label = NAMES[t % 12] + ' ' + Math.floor(t / 12);
+        m.out.t = t;
         months.push(m.out);
-        if (m.out.hitDays.length) found.push(t);
+        if (m.out.hitDays.length) found.push(t);  // red test dates only
         if (!sample) sample = m.sample;
       }
 
@@ -1299,14 +1685,48 @@ const String _js = r'''
         return;
       }
 
-      // On a hit, leave the calendar on that month. Otherwise close it.
+      // Green dates: open each one, pick the route and read the slot counts.
+      const slotResults = [];
+      const notes = [];
+      if (opts && opts.route){
+        const cands = [];
+        months.forEach(function(m){
+          m.dates.forEach(function(d){ cands.push({ t: m.t, day: Number(d.day), label: m.label }); });
+        });
+        cands.sort(function(a, b){ return a.t - b.t || a.day - b.day; });
+        const list = cands.slice(0, opts.max || 5);
+        for (const c of list){
+          const r = await checkDate(c, opts.route, nowIdx);
+          const date = c.day + ' ' + c.label;
+          if (r.err){ notes.push(date + ': ' + r.err); continue; }
+          const anyGreen = r.slots.some(function(x){ return x.color === 'green'; });
+          const pool = r.slots.filter(function(x){
+            return x.count >= 1 && (!anyGreen || x.color === 'green');
+          });
+          const need = opts.useCount ? Math.max(1, opts.min || 1) : 1;
+          const ok = pool.filter(function(x){ return x.count >= need; });
+          slotResults.push({ date: date, total: r.slots.length, slots: ok, t: c.t, day: c.day });
+        }
+        if (cands.length > list.length) notes.push('only the first ' + list.length + ' of ' + cands.length + ' green dates were checked');
+        // Leave the form on the first date that qualified, ready for booking.
+        const first = slotResults.find(function(x){ return x.slots.length; });
+        if (first) await checkDate({ t: first.t, day: first.day }, opts.route, nowIdx);
+      } else {
+        months.forEach(function(m){
+          m.dates.forEach(function(d){ m.hitDays.push(d.day); });
+        });
+      }
+
+      // On a red (test) hit, leave the calendar on that month. Otherwise close it.
       if (found.length) await goTo(found[0], nowIdx);
       else closeCal();
 
       send({
         state: 'ok',
         months: months,
-        sample: sample
+        sample: sample,
+        slotResults: slotResults,
+        notes: notes
       });
     }
     catch (e){
