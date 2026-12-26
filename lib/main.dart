@@ -546,6 +546,12 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
+    _store.read(key: 'interval').then((v) {
+      final n = int.tryParse(v ?? '');
+      if (n != null && const [5, 10, 15, 20, 30, 45, 60].contains(n) && mounted) {
+        setState(() => _intervalSec = n);
+      }
+    });
     _pageDone = Completer<void>();
     _c = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
@@ -1294,7 +1300,7 @@ class _HomePageState extends State<HomePage> {
                       const SizedBox(width: 6),
                       DropdownButton<int>(
                         value: _intervalSec,
-                        items: const [30, 45, 60, 120]
+                        items: const [5, 10, 15, 20, 30, 45, 60]
                             .map((v) => DropdownMenuItem(
                                   value: v,
                                   child: Text('${v}s'),
@@ -1304,6 +1310,7 @@ class _HomePageState extends State<HomePage> {
                           if (v != null) {
                             _addLog('interval changed to $v s');
                             setState(() => _intervalSec = v);
+                            _store.write(key: 'interval', value: v.toString());
                           }
                         },
                       ),
@@ -1644,7 +1651,7 @@ const String _js = r'''
       }
       if (hit && alertOn.indexOf(k) >= 0){
         if (k === 'red') out.hitDays.push(day);
-        else out.dates.push({ day: day, kind: k });
+        out.dates.push({ day: day, kind: k });
       }
     });
 
@@ -1832,6 +1839,8 @@ const String _js = r'''
       const slotResults = [];
       const notes = [];
       if (opts && opts.route){
+        // Slot check is on: a date alone does not ring the alarm, its slots decide.
+        months.forEach(function(m){ m.hitDays = []; });
         const cands = [];
         months.forEach(function(m){
           m.dates.forEach(function(d){ cands.push({ t: m.t, day: Number(d.day), label: m.label }); });
