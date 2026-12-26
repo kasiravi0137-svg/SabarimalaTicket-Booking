@@ -144,6 +144,8 @@ class _SetupPageState extends State<SetupPage> {
   String _route = 'Erumely (46 Kms)';
   bool _useCount = false;
   int _minCount = 5;
+  DateTime? _from;
+  DateTime? _to;
 
   @override
   void initState() {
@@ -164,6 +166,8 @@ class _SetupPageState extends State<SetupPage> {
     final sRoute = await _store.read(key: 'slot_route');
     final sCount = await _store.read(key: 'slot_count');
     final sMin = await _store.read(key: 'slot_min');
+    final rFrom = await _store.read(key: 'rng_from');
+    final rTo = await _store.read(key: 'rng_to');
     if (!mounted) return;
     setState(() {
       _user.text = u ?? '';
@@ -178,6 +182,8 @@ class _SetupPageState extends State<SetupPage> {
       if (sRoute != null && kRoutes.containsKey(sRoute)) _route = sRoute;
       _useCount = sCount == '1';
       _minCount = int.tryParse(sMin ?? '') ?? 5;
+      _from = DateTime.tryParse(rFrom ?? '');
+      _to = DateTime.tryParse(rTo ?? '');
       if (c != null && c.isNotEmpty) {
         _colors
           ..clear()
@@ -227,6 +233,8 @@ class _SetupPageState extends State<SetupPage> {
     await _store.write(key: 'slot_route', value: _route);
     await _store.write(key: 'slot_count', value: _useCount ? '1' : '0');
     await _store.write(key: 'slot_min', value: _minCount.toString());
+    await _store.write(key: 'rng_from', value: _from?.toIso8601String() ?? '');
+    await _store.write(key: 'rng_to', value: _to?.toIso8601String() ?? '');
     if (!mounted) return;
     setState(() => _editing = false);
     Navigator.push(
@@ -249,10 +257,44 @@ class _SetupPageState extends State<SetupPage> {
                       'useCount': _useCount,
                       'min': _minCount,
                       'max': 5,
+                      'from': _key(_from),
+                      'to': _key(_to),
                     }
                   : null)),
     );
   }
+
+  // Date as (year*12+month)*100+day, the same number the page script uses.
+  int? _key(DateTime? d) => d == null ? null : (d.year * 12 + d.month - 1) * 100 + d.day;
+
+  String _fmt(DateTime? d) => d == null
+      ? 'Any'
+      : '${d.day.toString().padLeft(2, '0')}-${d.month.toString().padLeft(2, '0')}-${d.year}';
+
+  Future<void> _pickDate(bool isFrom) async {
+    final now = DateTime.now();
+    final init = (isFrom ? _from : _to) ?? now;
+    final d = await showDatePicker(
+      context: context,
+      initialDate: init.isBefore(now) ? now : init,
+      firstDate: now,
+      lastDate: DateTime(now.year + 2),
+    );
+    if (d == null || !mounted) return;
+    setState(() {
+      if (isFrom) {
+        _from = d;
+        if (_to != null && _to!.isBefore(d)) _to = d;
+      } else {
+        _to = d;
+        if (_from != null && _from!.isAfter(d)) _from = d;
+      }
+    });
+  }
+
+  String _rangeText() => (_from == null && _to == null)
+      ? 'All green dates'
+      : '${_fmt(_from)} to ${_fmt(_to)}';
 
   Widget _row(IconData icon, String label, String value) => Card(
         child: ListTile(
@@ -274,6 +316,8 @@ class _SetupPageState extends State<SetupPage> {
             _slotOn
                 ? '$_route, ${_useCount ? 'at least $_minCount' : 'any green slot'}'
                 : 'Off'),
+        _row(Icons.date_range, 'Check dates',
+            _slotOn ? _rangeText() : 'Off'),
         _row(Icons.family_restroom, 'Nominee',
             _nomOn ? '${_nomName.text}, ${_nomAge.text}, $_nomRel' : 'Not used'),
         const SizedBox(height: 24),
@@ -357,6 +401,29 @@ class _SetupPageState extends State<SetupPage> {
                       label: Text(r),
                       selected: _route == r,
                       onSelected: (_) => setState(() => _route = r),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              const Text('Check only these dates (optional)'),
+              Wrap(
+                spacing: 8,
+                children: [
+                  OutlinedButton(
+                    onPressed: () => _pickDate(true),
+                    child: Text('From: ${_fmt(_from)}'),
+                  ),
+                  OutlinedButton(
+                    onPressed: () => _pickDate(false),
+                    child: Text('To: ${_fmt(_to)}'),
+                  ),
+                  if (_from != null || _to != null)
+                    TextButton(
+                      onPressed: () => setState(() {
+                        _from = null;
+                        _to = null;
+                      }),
+                      child: const Text('Clear'),
                     ),
                 ],
               ),
@@ -462,6 +529,7 @@ class _HomePageState extends State<HomePage> {
   int _fastTries = 0;
   bool _fast = false;
   bool _skipReload = false;
+  int _stuckTries = 0;
   final List<String> _log = [];
   bool _monitoring = false;
   bool _alarm = false;
@@ -1016,7 +1084,18 @@ class _HomePageState extends State<HomePage> {
         await _autoLogin();
       } else if (r['state'] == 'no_calendar') {
         await _goVirtualQ();
+      } else if (r['state'] == 'stuck') {
+        // The site's loading spinner never ended. Reloading and checking again fixes it.
+        if (_stuckTries < 3) {
+          _stuckTries++;
+          await Future.delayed(const Duration(seconds: 2));
+          if (_monitoring) await _cycle();
+        } else {
+          _stuckTries = 0;
+          _addLog('spinner still stuck, will retry next check');
+        }
       } else if (r['state'] == 'ok') {
+        _stuckTries = 0;
         _loginTries = 0;
         _fastTries = 0;
         final url = await _c.currentUrl();
@@ -1040,6 +1119,9 @@ class _HomePageState extends State<HomePage> {
     } else if (state == 'no_calendar') {
       _status = 'Calendar not found. Open the Virtual-Q page.';
       _addLog('no calendar: ${jsonEncode(r['diag'])}');
+    } else if (state == 'stuck') {
+      _status = 'Page spinner stuck. Reopening...';
+      _addLog('spinner stuck on ${r['diag']}, reopening Virtual-Q');
     } else if (state == 'error') {
       _addLog('js error: ${r['diag']}');
     } else if (state == 'ok') {
@@ -1668,7 +1750,7 @@ const String _js = r'''
   }
   async function waitSlots(prev){
     let last = '', stable = 0, same = 0;
-    for (let i = 0; i < 30; i++){
+    for (let i = 0; i < 40; i++){
       await sleep(400);
       const s = readSlots();
       const sig = JSON.stringify(s);
@@ -1677,7 +1759,14 @@ const String _js = r'''
       if (sig === last){ if (++stable >= 2) return s; }
       else { last = sig; stable = 0; }
     }
-    return readSlots();
+    const fin = readSlots();
+    if (!fin.length) return null;
+    return fin;
+  }
+  function spinning(){
+    return Array.from(document.querySelectorAll(
+      '[class*=spinner i],[class*=loader i],[class*=loading i],[class*=overlay i]'
+    )).some(vis);
   }
   async function checkDate(c, route, nowIdx){
     if (!(await openCal())) return { err: 'calendar did not open' };
@@ -1686,7 +1775,9 @@ const String _js = r'''
     if (!(await pickDay(c.day))) return { err: 'date not clickable' };
     await sleep(800);
     if (!(await pickRoute(route))) return { err: 'route not found' };
-    return { slots: await waitSlots(prev) };
+    const sl = await waitSlots(prev);
+    if (sl === null) return { err: 'stuck' };
+    return { slots: sl };
   }
 
   async function scan(want, colors, opts){
@@ -1745,10 +1836,18 @@ const String _js = r'''
           m.dates.forEach(function(d){ cands.push({ t: m.t, day: Number(d.day), label: m.label }); });
         });
         cands.sort(function(a, b){ return a.t - b.t || a.day - b.day; });
+        const inRange = cands.filter(function(c){
+          const k = c.t * 100 + c.day;
+          return (!opts.from || k >= opts.from) && (!opts.to || k <= opts.to);
+        });
+        if (inRange.length < cands.length) notes.push((cands.length - inRange.length) + ' green dates outside your date range were skipped');
+        cands.length = 0;
+        inRange.forEach(function(c){ cands.push(c); });
         const list = cands.slice(0, opts.max || 5);
         for (const c of list){
           const r = await checkDate(c, opts.route, nowIdx);
           const date = c.day + ' ' + c.label;
+          if (r.err === 'stuck'){ send({ state: 'stuck', diag: date }); return; }
           if (r.err){ notes.push(date + ': ' + r.err); continue; }
           const anyGreen = r.slots.some(function(x){ return x.color === 'green'; });
           const pool = r.slots.filter(function(x){
