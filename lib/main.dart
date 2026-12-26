@@ -252,7 +252,7 @@ class _SetupPageState extends State<SetupPage> {
                     }
                   : null,
               slot: _slotOn
-                  ? {
+                  ? <String, dynamic>{
                       'route': kRoutes[_route]!,
                       'useCount': _useCount,
                       'min': _minCount,
@@ -514,7 +514,7 @@ class HomePage extends StatefulWidget {
   final List<String> months;
   final List<String> colors;
   final Map<String, String>? nominee;
-  final Map<String, Object>? slot;
+  final Map<String, dynamic>? slot;
 
   @override
   State<HomePage> createState() => _HomePageState();
