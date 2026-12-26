@@ -511,7 +511,10 @@ class _HomePageState extends State<HomePage> {
     _autoStart();
     // Fills the nominee table (and sets the clean-project option to No)
     // whenever the booking page shows them.
-    _fillTimer = Timer.periodic(const Duration(seconds: 3), (_) => _autofill());
+    _fillTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+      _dismissPopup();
+      _autofill();
+    });
   }
 
   Future<List<String>> _pickFile(FileSelectorParams params) async {
@@ -533,6 +536,28 @@ class _HomePageState extends State<HomePage> {
 
   Timer? _fillTimer;
   String _lastFill = '';
+
+  // Closes the "Important" announcement popup (clicks "Click-Here").
+  Future<void> _dismissPopup() async {
+    if (!mounted) return;
+    try {
+      final r = await _c.runJavaScriptReturningResult(r'''
+(function(){
+  var vis = function(e){ var r = e.getBoundingClientRect(); return r.width > 8 && r.height > 8; };
+  var modal = document.querySelector('.modal.show, .modal-dialog, [role=dialog], .swal2-popup, .mat-dialog-container, .cdk-overlay-pane');
+  if (!modal || !vis(modal)) return 'none';
+  var btns = Array.from(modal.querySelectorAll('button, a, input[type=button]')).filter(vis);
+  var b = btns.find(function(e){ return /click.?here/i.test(e.textContent || e.value || ''); })
+       || btns.find(function(e){ return /close|ok|dismiss|×/i.test(e.textContent || e.value || e.getAttribute('aria-label') || ''); });
+  if (!b) return 'nobutton';
+  b.click();
+  return 'clicked';
+})();
+''');
+      final t = r.toString().replaceAll('"', '');
+      if (t == 'clicked') _addLog('popup closed (Click-Here)');
+    } catch (_) {}
+  }
 
   Future<void> _autofill() async {
     if (!mounted) return;
@@ -700,6 +725,8 @@ class _HomePageState extends State<HomePage> {
         if (has.toString().contains('1')) break;
         await Future.delayed(const Duration(seconds: 1));
       }
+      await _dismissPopup();
+      await Future.delayed(const Duration(milliseconds: 800));
       final res = await _c.runJavaScriptReturningResult('''
 (function(u, p){
   var pw = document.querySelector('input[type=password]');
