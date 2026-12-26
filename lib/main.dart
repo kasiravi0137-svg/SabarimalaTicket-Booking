@@ -1142,6 +1142,7 @@ class _HomePageState extends State<HomePage> {
       for (final x in sr) {
         final slots = (x['slots'] as List).cast<Map<String, dynamic>>();
         _addLog('${x['date']}: ${slots.length} of ${x['total']} slots qualify');
+        _addLog('slots seen: ${x['all']}');
         if (slots.isNotEmpty) {
           hits.add('${x['date']}: ' +
               slots.map((v) => '${v['time']} (${v['count']})').join(', '));
@@ -1855,7 +1856,8 @@ const String _js = r'''
           });
           const need = opts.useCount ? Math.max(1, opts.min || 1) : 1;
           const ok = pool.filter(function(x){ return x.count >= need; });
-          slotResults.push({ date: date, total: r.slots.length, slots: ok, t: c.t, day: c.day });
+          slotResults.push({ date: date, total: r.slots.length, slots: ok, t: c.t, day: c.day,
+            all: r.slots.map(function(x){ return x.time + ' ' + x.count + ' ' + x.color; }).join(', ') });
         }
         if (cands.length > list.length) notes.push('only the first ' + list.length + ' of ' + cands.length + ' green dates were checked');
         // Leave the form on the first date that qualified, ready for booking.
