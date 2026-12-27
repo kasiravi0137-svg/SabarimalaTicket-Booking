@@ -1595,7 +1595,7 @@ const String _bookJs = r'''(async function(names, need){
   } catch (e) {
     return done(false, 'error: ' + e);
   }
-})'''
+})''';
 
 // Runs on the booking page. Sets the Clean Sabarimala option to No and fills
 // empty nominee fields. It never presses a submit button.
