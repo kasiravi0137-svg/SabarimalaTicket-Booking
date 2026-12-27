@@ -146,6 +146,9 @@ class _SetupPageState extends State<SetupPage> {
   int _minCount = 5;
   DateTime? _from;
   DateTime? _to;
+  final List<String> _names = [];
+  final _nameCtl = TextEditingController();
+  bool _wish = true;
 
   @override
   void initState() {
@@ -168,6 +171,8 @@ class _SetupPageState extends State<SetupPage> {
     final sMin = await _store.read(key: 'slot_min');
     final rFrom = await _store.read(key: 'rng_from');
     final rTo = await _store.read(key: 'rng_to');
+    final namesJson = await _store.read(key: 'names');
+    final wishV = await _store.read(key: 'wish');
     if (!mounted) return;
     setState(() {
       _user.text = u ?? '';
@@ -184,6 +189,12 @@ class _SetupPageState extends State<SetupPage> {
       _minCount = int.tryParse(sMin ?? '') ?? 5;
       _from = DateTime.tryParse(rFrom ?? '');
       _to = DateTime.tryParse(rTo ?? '');
+      _wish = wishV != '0';
+      try {
+        _names
+          ..clear()
+          ..addAll((jsonDecode(namesJson ?? '[]') as List).cast<String>());
+      } catch (_) {}
       if (c != null && c.isNotEmpty) {
         _colors
           ..clear()
@@ -235,6 +246,8 @@ class _SetupPageState extends State<SetupPage> {
     await _store.write(key: 'slot_min', value: _minCount.toString());
     await _store.write(key: 'rng_from', value: _from?.toIso8601String() ?? '');
     await _store.write(key: 'rng_to', value: _to?.toIso8601String() ?? '');
+    await _store.write(key: 'names', value: jsonEncode(_names));
+    await _store.write(key: 'wish', value: _wish ? '1' : '0');
     if (!mounted) return;
     setState(() => _editing = false);
     Navigator.push(
@@ -251,6 +264,7 @@ class _SetupPageState extends State<SetupPage> {
                       'rel': _nomRel,
                     }
                   : null,
+              booking: <String, dynamic>{'names': _names.toList(), 'wish': _wish},
               slot: _slotOn
                   ? <String, dynamic>{
                       'route': kRoutes[_route]!,
@@ -262,6 +276,20 @@ class _SetupPageState extends State<SetupPage> {
                     }
                   : null)),
     );
+  }
+
+  void _addName() {
+    final v = _nameCtl.text.trim();
+    if (v.isEmpty) return;
+    if (_names.length >= 5) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Maximum 5 pilgrims')));
+      return;
+    }
+    setState(() {
+      _names.add(v);
+      _nameCtl.clear();
+    });
   }
 
   // Date as (year*12+month)*100+day, the same number the page script uses.
@@ -316,6 +344,9 @@ class _SetupPageState extends State<SetupPage> {
             _slotOn
                 ? '$_route, ${_useCount ? 'at least $_minCount' : 'any green slot'}'
                 : 'Off'),
+        _row(Icons.group, 'Pilgrims',
+            _names.isEmpty ? 'None added' : _names.join(', ')),
+        _row(Icons.playlist_add_check, 'Auto Add to Wishlist', _wish ? 'On' : 'Off'),
         _row(Icons.date_range, 'Check dates',
             _slotOn ? _rangeText() : 'Off'),
         _row(Icons.family_restroom, 'Nominee',
@@ -461,6 +492,42 @@ class _SetupPageState extends State<SetupPage> {
                 ),
             ],
             const SizedBox(height: 12),
+            const Text('Pilgrim names (max 5)'),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _nameCtl,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: const InputDecoration(
+                        labelText: 'Pilgrim name', border: OutlineInputBorder()),
+                    onSubmitted: (_) => _addName(),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(onPressed: _addName, child: const Text('Add')),
+              ],
+            ),
+            for (var i = 0; i < _names.length; i++)
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: Text('${i + 1}.'),
+                title: Text(_names[i], style: const TextStyle(fontSize: 16)),
+                trailing: IconButton(
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: () => setState(() => _names.removeAt(i)),
+                ),
+              ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Auto click Add to Wishlist'),
+              subtitle: const Text(
+                  'Picks these pilgrims, sets both contributions to No, then adds to wishlist'),
+              value: _wish,
+              onChanged: (v) => setState(() => _wish = v),
+            ),
+            const SizedBox(height: 12),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Nominee details'),
@@ -509,12 +576,14 @@ class HomePage extends StatefulWidget {
       required this.months,
       required this.colors,
       this.nominee,
+      this.booking,
       this.slot});
 
   final List<String> months;
   final List<String> colors;
   final Map<String, String>? nominee;
   final Map<String, dynamic>? slot;
+  final Map<String, dynamic>? booking;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -560,6 +629,11 @@ class _HomePageState extends State<HomePage> {
         onMessageReceived: (m) {
           try {
             final d = jsonDecode(m.message) as Map<String, dynamic>;
+            if (d['state'] == 'book') {
+              final b = _bookDone;
+              if (b != null && !b.isCompleted) b.complete(d);
+              return;
+            }
             final r = _report;
             if (r != null && !r.isCompleted) r.complete(d);
           } catch (e) {
@@ -610,10 +684,37 @@ class _HomePageState extends State<HomePage> {
 
   Timer? _fillTimer;
   String _lastFill = '';
+  Completer<Map<String, dynamic>>? _bookDone;
+  bool _booking = false;
+
+  // After an alarm: picks the saved pilgrims, sets both contributions to No
+  // and taps Add to Wishlist. It never books or pays.
+  Future<void> _runBooking() async {
+    final b = widget.booking;
+    if (b == null || b['wish'] != true || _booking) return;
+    _booking = true;
+    try {
+      _bookDone = Completer<Map<String, dynamic>>();
+      await Future.delayed(const Duration(seconds: 1));
+      _addLog('booking: filling pilgrims');
+      final sl = widget.slot;
+      final need = (sl != null && sl['useCount'] == true) ? (sl['min'] as int) : 1;
+      await _c.runJavaScript('${_bookJs}(${jsonEncode(b['names'])}, $need);');
+      final r = await _bookDone!.future.timeout(const Duration(seconds: 45));
+      _addLog('booking: ${r['msg']}');
+      if (r['ok'] == true) {
+        _notify('Added to Wishlist', 'Open the app and finish booking now');
+      }
+    } catch (e) {
+      _addLog('booking error: $e');
+    } finally {
+      _booking = false;
+    }
+  }
 
   // Closes the "Important" announcement popup (clicks "Click-Here").
   Future<void> _dismissPopup() async {
-    if (!mounted) return;
+    if (!mounted || _booking) return;
     try {
       final r = await _c.runJavaScriptReturningResult(r'''
 (function(){
@@ -634,7 +735,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _autofill() async {
-    if (!mounted) return;
+    if (!mounted || _booking) return;
     final n = widget.nominee;
     try {
       final res = await _c.runJavaScriptReturningResult(
@@ -1190,6 +1291,7 @@ class _HomePageState extends State<HomePage> {
 
     _sound(loop: true);
     if (mounted) setState(() {});
+    if (widget.slot != null) _runBooking();
   }
 
   void _stopAlarm() {
@@ -1370,6 +1472,130 @@ class _HomePageState extends State<HomePage> {
     );
   }
 }
+
+// Runs after an alarm, on the booking form. Chooses Self/Others, selects the
+// saved pilgrims, sets every "No" option, then taps Add to Wishlist.
+const String _bookJs = r'''(async function(names, need){
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const vis = e => { const r = e.getBoundingClientRect(); return r.width > 4 && r.height > 4; };
+  const txt = e => (e.textContent || e.value || '').replace(/\s+/g, ' ').trim();
+  const norm = s => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const notes = [];
+  const done = (ok, msg) => {
+    try { Report.postMessage(JSON.stringify({ state: 'book', ok: ok, msg: msg + (notes.length ? ' [' + notes.join('; ') + ']' : '') })); } catch (e) {}
+  };
+  const btns = () => Array.from(document.querySelectorAll('button,input[type=button],input[type=submit],a.btn')).filter(vis);
+  const btn = re => btns().find(b => re.test(txt(b)));
+  const diag = () => 'buttons: ' + btns().map(txt).slice(0, 12).join(' | ');
+  const dlgSel = '.modal.show,[role=dialog],.mat-dialog-container,.cdk-overlay-pane';
+  const radioLabel = r => {
+    const l = r.closest('label,mat-radio-button,.mat-radio-button,.form-check');
+    return norm(l ? txt(l) : txt(r.parentElement || r));
+  };
+  const clickRadio = r => {
+    const host = r.closest('label') || (r.closest('.mat-radio-button') && r.closest('.mat-radio-button').querySelector('.mat-radio-label')) || r;
+    host.click();
+  };
+  try {
+    const dateIn = Array.from(document.querySelectorAll('input')).find(i => /^\d{1,2}-\d{1,2}-\d{4}$/.test((i.value || '').trim()));
+    if (!dateIn) return done(false, 'no date selected on the form');
+
+    const els = Array.from(document.querySelectorAll('body *')).filter(e => /^Availability\s*:\s*\d+$/i.test(txt(e)) && vis(e));
+    const inner = els.filter(e => !els.some(o => o !== e && e.contains(o)));
+    const isGreen = e => {
+      for (let p = e, k = 0; p && k < 3; p = p.parentElement, k++){
+        const m = (getComputedStyle(p).backgroundColor || '').match(/\d+/g);
+        if (m && m.length >= 3 && !(m.length > 3 && Number(m[3]) === 0)){
+          const r = +m[0], g = +m[1], b = +m[2];
+          if (g > r + 20 && g > b + 20) return true;
+        }
+      }
+      return false;
+    };
+    const slots = inner.map(e => ({ e: e, n: parseInt(txt(e).replace(/\D/g, ''), 10), g: isGreen(e) })).filter(x => x.n >= 1);
+    const anyG = slots.some(x => x.g);
+    const pick = slots.filter(x => (!anyG || x.g) && x.n >= (need || 1))[0];
+    if (!pick) return done(false, 'no slot with enough availability on the form');
+    const host = pick.e.closest('label,button,[role=radio],[class*=slot i]') || pick.e;
+    host.click();
+    await sleep(900);
+    notes.push('slot selected (' + pick.n + ')');
+
+    const want = names.length ? 'others' : 'self';
+    const radios = Array.from(document.querySelectorAll('input[type=radio]'));
+    const who = radios.find(r => radioLabel(r).indexOf(want) === 0);
+    if (who && !who.checked) { clickRadio(who); await sleep(700); notes.push('chose ' + want); }
+
+    if (names.length){
+      const sp = btn(/select pilgrim/i);
+      if (!sp) return done(false, 'Select Pilgrim button not found. ' + diag());
+      sp.click();
+      let dlg = null;
+      for (let i = 0; i < 20 && !dlg; i++){
+        await sleep(300);
+        dlg = Array.from(document.querySelectorAll(dlgSel)).find(vis) || null;
+      }
+      const scope = dlg || document;
+      await sleep(600);
+      const boxes = Array.from(scope.querySelectorAll('input[type=checkbox]'));
+      const missing = [];
+      let picked = 0;
+      for (const n of names){
+        const w = norm(n);
+        let hit = null;
+        for (const cb of boxes){
+          let p = cb;
+          for (let k = 0; k < 6 && p; k++){
+            p = p.parentElement;
+            if (!p || p.querySelectorAll('input[type=checkbox]').length > 1) break;
+            if (norm(txt(p)).indexOf(w) >= 0){ hit = cb; break; }
+          }
+          if (hit) break;
+        }
+        if (!hit){ missing.push(n); continue; }
+        if (!hit.checked){
+          const host = hit.closest('label') || (hit.closest('.mat-checkbox') && hit.closest('.mat-checkbox').querySelector('label')) || hit;
+          host.click();
+          await sleep(300);
+        }
+        picked++;
+      }
+      if (missing.length){
+        const shown = (dlg ? txt(dlg) : txt(document.body)).slice(0, 160);
+        return done(false, 'pilgrim not found: ' + missing.join(', ') + '. Page shows: ' + shown + '. ' + diag());
+      }
+      if (dlg){
+        const ok = btns().filter(b => dlg.contains(b) && /^(ok|done|submit|confirm|save|add|select|proceed|continue)\b/i.test(txt(b)) && !/cancel|close|add pilgrim|select pilgrim/i.test(txt(b))).pop();
+        if (!ok) return done(false, 'confirm button not found in pilgrim list. ' + diag());
+        ok.click();
+        for (let i = 0; i < 15; i++){
+          await sleep(300);
+          if (!Array.from(document.querySelectorAll(dlgSel)).some(vis)) break;
+        }
+      }
+      notes.push(picked + ' pilgrims selected');
+    }
+
+    let nos = 0;
+    for (const r of Array.from(document.querySelectorAll('input[type=radio]'))){
+      if (radioLabel(r) === 'no'){
+        if (!r.checked){ clickRadio(r); await sleep(250); }
+        nos++;
+      }
+    }
+    notes.push(nos + ' No options set');
+
+    const w = btn(/add to wishlist/i);
+    if (!w) return done(false, 'Add to Wishlist button not found. ' + diag());
+    if (w.disabled || /disabled/i.test(w.className || '') || w.getAttribute('aria-disabled') === 'true'){
+      return done(false, 'Add to Wishlist is disabled, form not complete');
+    }
+    w.click();
+    return done(true, 'Add to Wishlist tapped');
+  } catch (e) {
+    return done(false, 'error: ' + e);
+  }
+})'''
 
 // Runs on the booking page. Sets the Clean Sabarimala option to No and fills
 // empty nominee fields. It never presses a submit button.
